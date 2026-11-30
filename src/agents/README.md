@@ -645,6 +645,17 @@ the `SESSIONS` / `HOST_SESSION` settings, which claude-code 2.0 removes; the mig
 
 ## Changes
 
+### [2.7.1] - 2026-11-30
+
+This change was first numbered 2.7.0; ghcr already serves a 2.7.0 published by `nabil-becker/the-stockroom`, so it is 2.7.1 (ADR 0089).
+
+#### Added
+
+- The participant component 1.5.0 (shared with `claude-code` `participants: true`): starting an agent
+  wires it to the facilitator when that is installed and the agent registered, and the list takes the
+  keys `prompt:` and `facilitator: false` (see the component's changelog). This Feature stays deprecated;
+  nothing to do.
+
 ### [2.6.0] - 2026-11-21
 
 #### Changed
@@ -663,17 +674,6 @@ the `SESSIONS` / `HOST_SESSION` settings, which claude-code 2.0 removes; the mig
   the registry: its model is handed to the CLI adapter in `AGENT_MODEL`, and its skills are the
   agent's, replacing the list entry's; the registry wins for these two fields. This Feature
   stays deprecated; nothing to do.
-
-### [2.4.0] - 2026-11-20
-
-#### Added
-
-- The participant component 1.2.0 (shared with `claude-code` `participants: true`): with the
-  `component-registry` Feature installed, an agent's start resolves the component registry and hands
-  the resolved skills to the agent's CLI, never blocking the start and waiting at most
-  `COMPONENT_REGISTRY_START_WAIT` seconds (default 15); the agents list key
-  `registry-path` gives one agent its own who-you-are path. This Feature stays deprecated; nothing to
-  do.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/agents/CHANGELOG.md).
 

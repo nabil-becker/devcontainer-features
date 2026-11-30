@@ -29,7 +29,7 @@ check 'participants off: agents not run' '' "$(calls)"
 : > "$T/cc/participants"
 run >/dev/null; rc=$?
 check 'participants on: exit 0' 0 "$rc"
-check 'participants on: agents up --post-start once' 'up --post-start' "$(calls)"
+check 'participants on: agents up --post-start once' 'up --post-start --await-facilitator' "$(calls)"
 
 FAKE_RC=1 run >/dev/null; rc=$?
 check 'participants on, agents up fails: still exit 0' 0 "$rc"
