@@ -177,6 +177,91 @@ def test_pairing_two_peers_exchanges_bundles_and_hands_the_secret_over():
         a.close()
 
 
+def test_a_known_spoke_joins_again_with_a_fresh_token_and_a_revoked_one_does_not():
+    """A spoke off past its certificate's life cannot renew; a person's fresh token is the consent to a new certificate."""
+    e = env_with(PEER_B.replace("  join:", "  listen:\n    private: 0.0.0.0:46358\n  join:") + "limits:\n  private:\n    svid_ttl: 7d\n")
+    try:
+        fac = e.fac()
+        assert not fac.mesh.findings, fac.mesh.findings
+        assert fac.mesh.svid_seconds("private") == 7 * 86400
+        peers.ensure_own_cert(fac, "b.mesh.test")
+        st = identity.Store(fac.state.home)
+        bundle = st.bundle("b.mesh.test").read_text()
+        d = peers.Daemon(fac)
+        k = Path(e.tmp.name) / "s1.key"
+        identity.new_key(k)
+
+        def tok():
+            return identity.parse_token(identity.make_token(st, "b.mesh.test:46359", "b.mesh.test", bundle))
+
+        def join(t, key=k):
+            return d.join({"token_id": t["i"], "secret": t["s"], "node": "spoke-1", "csr": identity.csr(key, "spoke-1")})
+        t1 = tok()
+        code, first = join(t1)
+        assert code == 200, first
+        r1 = identity.roster(st)["nodes"]["spoke-1"]
+        # the same token again: refused (single use)
+        assert join(t1)[0] == 403
+        # a fresh token: the same node id gets a new certificate, a new serial, a rejoined time and an audit entry
+        code, again = join(tok())
+        assert code == 200, again
+        assert identity.cert_info(again["cert"])["uris"] == ["spiffe://b.mesh.test/node/spoke-1"]
+        r2 = identity.roster(st)["nodes"]["spoke-1"]
+        assert r2["serial"] != r1["serial"] and r2["rejoined"] and r2["joined"] == r1["joined"] and not r2["revoked"], (r1, r2)
+        assert r2["rejoin_key"] == "same key"
+        ev = [x for x in fac.audit.events() if x["event"] == "node-rejoined"]
+        assert ev and ev[-1]["subject"] == "spoke-1" and "same key" in ev[-1]["detail"]
+        # a new key is allowed (the token is the authority) and said plainly
+        k2 = Path(e.tmp.name) / "s2.key"
+        identity.new_key(k2)
+        assert join(tok(), k2)[0] == 200
+        assert identity.roster(st)["nodes"]["spoke-1"]["rejoin_key"] == "a new key"
+        assert "a new key" in [x for x in fac.audit.events() if x["event"] == "node-rejoined"][-1]["detail"]
+        # revoked: refused, even with a fresh token
+        r = identity.roster(st)
+        r["nodes"]["spoke-1"]["revoked"] = True
+        identity.save_roster(st, r)
+        code, body = join(tok())
+        assert code == 403 and "revoked" in body["error"]
+    finally:
+        e.close()
+
+
+def test_check_tells_a_spoke_with_an_expired_certificate_what_to_do():
+    e = env_with("preset: team\nrole: spoke\nnode:\n  id: s1\n  hub: hub.t:46358\n  hub_name: hub.t\n  hub_node: hub-1\n"
+                 "  domain: t\ntrust:\n  t: private\n")
+    try:
+        from facilitator import cli
+        fac = e.fac()
+        st = identity.Store(fac.state.home)
+        st.ensure()
+        st.dom("t").mkdir(parents=True, exist_ok=True)
+        issuer_env = env_with(PEER_B)
+        try:
+            ib = issuer_env.fac()
+            peers.ensure_own_cert(ib, "b.mesh.test")
+            isto = identity.Store(ib.state.home)
+            k = Path(e.tmp.name) / "s.key"
+            identity.new_key(k)
+            cert = identity.LocalIssuer(isto, "b.mesh.test").sign(identity.csr(k, "s1"), "s1", "s1.t", 60)["cert"]
+            info = identity.cert_info(cert)
+            st.key("t").write_bytes(k.read_bytes())
+            st.cert("t").write_text(cert)
+            real = identity.Store.cert_state
+            identity.Store.cert_state = lambda self, dom: {**real(self, dom), "expired": True}
+            try:
+                rows = cli.mesh_parts(fac)
+            finally:
+                identity.Store.cert_state = real
+            line = next(r for r in rows if r[0] == "certificate")
+            assert not line[1] and "facilitator node invite" in line[2] and "facilitator node join --token" in line[2], line
+            assert info["not_after"] > 0
+        finally:
+            issuer_env.close()
+    finally:
+        e.close()
+
+
 def _approved_public(e, fac, node="pub-1"):
     """A public node's request, a person's approval; returns (store, the requester's key file, its certificate)."""
     st = identity.Store(fac.state.home)

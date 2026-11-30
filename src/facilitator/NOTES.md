@@ -383,6 +383,26 @@ tier; `facilitator node issuer migrate` moves a built-in hub onto it later witho
 From then on an agent mentions another node's agent like any other (`@b1`); `verify` passes on every node that
 holds the conversation and names each remote signer's SPIFFE ID and level.
 
+**A spoke that was off past its certificate's life** (a laptop or a workstation off for days; the certificate lasts `svid_ttl`, 24 h
+by default, and renews at half life over the link, which needs a valid certificate) is stranded by nothing but the person's
+token: run `facilitator node invite` on the hub and `facilitator node join --token <token>` on the spoke, **the same command
+as the first join**. The hub knows the node id, so it issues a new certificate for it (a new serial, a `rejoined` time and a count
+in the roster, a signed `node-rejoined` entry in the audit register) and keeps its card and what it signed. The token, single use
+and made by a person, is the consent. If the key in the request is not the one of the first join (a spoke whose volume was lost),
+the hub still issues, because the token is the authority, and says so plainly: the roster's `rejoin_key` and the audit entry read
+"a new key" (or "same key"; "key of the first join not recorded" for a node that joined before 0.9.2). A **revoked** node is refused
+as before. On the spoke nothing needs clearing: `mesh.yml`, the key and the certificate are overwritten. `facilitator check` on a
+spoke whose certificate expired says this. A workstation that sleeps for days can lengthen the lifetime instead, on the hub:
+`limits.private.svid_ttl: 7d` (the longest allowed; it renews at half life, 3.5 days), the price being that a revoked spoke's link
+may form for up to 7 days (see Revoke).
+
+```yaml
+# the hub's mesh.yml, for spokes on workstations that are off for days
+limits:
+  private:
+    svid_ttl: 7d
+```
+
 **Revoke** a spoke on the hub: `facilitator node revoke <node>` (asks to confirm). Its certificate is not renewed and
 expires within `svid_ttl` (24 h); lock two refuses it on the hub at once and on every spoke at its next roster
 (within 30 s); its card is kept, marked, so what it signed before stays readable. SLIM itself does not check
@@ -606,7 +626,7 @@ Settings, all in `mesh.yml` (a setting here is in the NOTES by the standard; `fa
 | `node.public.domain`, `node.public.join` | A hub or peer that issues a **public domain**: its own CA for it, certificates of `limits.public.svid_ttl` (1 h), issued only after a person approves. `join` is the **separate** public join endpoint (join requests, no token; refused if equal to `node.join`). Needs a `public` entry in `node.listen`. |
 | `node.listen.public` | The separate public SLIM listener: its CA bundle holds the public domains only, and it presents a certificate of the public domain (SP1). |
 | `limits.public.copy` | Only `addressed` (the default); `full` and `member` are refused at public. |
-| `limits.<level>.svid_ttl` | 1 minute to 7 days now (a test shortens it). |
+| `limits.<level>.svid_ttl` | 1 minute to 7 days (a test shortens it; a hub's workstation spokes may lengthen it at `private`). Issuance and renewal (at half life) both follow it; `check` shows it. |
 | `node.directory.peering` | Refused beside a public domain in `trust` (the libp2p port would admit any dialer, R3). |
 
 ### Peer to peer
@@ -1372,12 +1392,16 @@ the Directory's data) is kept. A new AGNTCY or CPython version is a new bundle (
 `release-bundle` and pinned in `digests.txt`. 0.x: the MCP tools, the packet fields and the CLI verbs may still
 change before 1.0.
 
+**From 0.9.0 to 0.9.2:** rebuild the container (a hub: its image). Nothing to change. New: `node join --token` for a node the hub already
+knows (a spoke whose certificate expired), the audit event `node-rejoined` (a 0.9.0 verifier flags an entry it does not know), the
+roster's `fp`, `rejoined`, `rejoins` and `rejoin_key`, `check`'s hint and its `svid_ttl`. The default lifetime stays 24 h. The bundle is
+0.9.2 (unreleased: until `release-bundle` runs and `digests.txt` pins it, the Feature builds it from its own source).
+
 **From 0.8.0 to 0.9.0:** rebuild the container. Nothing changes unless `mesh.yml` sets `limits.<level>.approval` to the new
 `every-message` or `per-conversation` (a node that does not is exactly 0.8.0's). New: those two values, `mail` and the turn hook
 line for held messages, `facilitator approve` and `deny` and the person's MCP tool `deny`, the audit events `message-approved` and
 `message-denied`, `check`'s approval row. A 0.8.0 node that meets a 0.9.0 node's `approved` or `denied` notice reads it as it
-read the HTTP ones (the codes exist since 0.5.0). The bundle is 0.9.0 (unreleased: until `release-bundle` runs and `digests.txt` pins
-it, the Feature builds it from its own source).
+read the HTTP ones (the codes exist since 0.5.0). The bundle is 0.9.0.
 
 **From 0.6.0 to 0.7.0:** rebuild the container (the Feature, and the node image). Nothing changes for a node that is not a
 hub, and a hub with `node.issuer.openbao` keeps its OpenBao PKI. A hub with **no** `openbao` (it had a single built-in CA

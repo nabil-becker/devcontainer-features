@@ -6,6 +6,34 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.2] - 2026-11-30
+
+Version 0.9.1 was published from nabil-becker/the-stockroom (2026-11-26: newer node bundles downloaded from that repository's releases); 0.9.2 is this repository's next version until the facilitator moves there.
+
+A spoke that was off for more than its certificate's life (24 h by default) can join again. Rebuild the container (a hub: its
+image). Nothing to change; the default lifetime is unchanged.
+
+### Fixed
+
+- **A stranded spoke.** A spoke's certificate renews at half life over the link to the hub, and the link needs a valid
+  certificate; a spoke off for days could not renew, and `node join --token` was refused with 409 "has joined already". Now a
+  **known, non-revoked** node joins again with a fresh single-use token (the person's `node invite` is the consent): the hub issues
+  a new certificate for the same node id, updates its roster entry (new serial, `rejoined`, `rejoins`, and `rejoin_key`: "same
+  key", "a new key" or "key of the first join not recorded"), writes a signed `node-rejoined` audit entry and keeps the card. A
+  new key is allowed and recorded plainly. A revoked node is still refused (403); a used token is still refused.
+  On the spoke the same `facilitator node join --token <token>` overwrites its certificate; nothing is cleared by hand.
+
+### Changed
+
+- `facilitator check` on a spoke with an expired certificate says what to do (`facilitator node invite` on the hub,
+  `facilitator node join --token <token>` here), and shows the level's `svid_ttl` beside the time left.
+- `limits.private.svid_ttl` up to `7d` is documented as the option for workstations that are off for days (NOTES, "A spoke that
+  was off past its certificate's life"); issuance and renewal at half life already followed it. The default stays 24 h.
+
+### Added
+
+- The audit event `node-rejoined`.
+
 ## [0.9.0] - 2026-11-25
 
 Gate A of the Operator's ruling of 2026-11-25 ("both, layered"): a node **holds what arrives from another node until a person

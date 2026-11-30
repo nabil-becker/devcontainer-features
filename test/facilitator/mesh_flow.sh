@@ -16,7 +16,8 @@
 # (mail lists it, the turn hook counts it, approve delivers, deny refuses with a signed notice, verify shows the approval);
 # names a TLS refusal from the SLIM log; a revoked spoke is refused, by the hub and by the other spoke, and gets no
 # renewal; and both spokes run an agent named echo: each is reached by its qualified name (@echo.spoke-a,
-# @echo.spoke-b), and the bare @echo is refused with both names (ruling H5). Removes every container, volume and
+# @echo.spoke-b), and the bare @echo is refused with both names (ruling H5); a spoke stopped past its certificate's life
+# (1 m for the test) is refused, check says to join again, and a fresh token gives it a certificate and its link back (0.9.2). Removes every container, volume and
 # network it made, whatever happens.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -440,6 +441,45 @@ else no "check did not name the server_name refusal"; fx spoke-a check || true; 
 sed -i 's/hub_name: .*/hub_name: hub.corp.test/' "$tmp/spoke-a/mesh.yml"
 docker restart "$p-spoke-a" >/dev/null
 wait_for 60 seen spoke-a b1 || true
+
+# ---------------------------------------------------------------- a spoke off past its certificate's life joins again (0.9.2)
+# The hub issues 1 m certificates for a moment; spoke-a joins again (a node already in the roster: its person's fresh token is
+# the consent), is stopped past the expiry, comes back refused, and joins again with another token.
+printf 'limits:\n  private:\n    svid_ttl: 1m\n' >>"$tmp/hub/mesh.yml"
+docker restart "$p-hub" >/dev/null
+wait_for 90 sh -c "docker exec $p-hub facilitator infra status | grep -q 'peers *healthy'" || true
+wait_for 15 docker exec "$p-spoke-a" bash -c 'exec 3<>/dev/tcp/hub.corp.test/46359' || true
+tok_s="$(docker exec "$p-hub" facilitator node invite 2>/dev/null)"
+if out="$(fx spoke-a node join --token "$tok_s" 2>&1)"; then ok "spoke-a, known to the hub already, joined again with a fresh token (a 1 m certificate)"
+else no "spoke-a's second join: $out"; fi
+docker stop "$p-spoke-a" >/dev/null
+t_join="$(date +%s)"
+sed -i '/^limits:/,$d' "$tmp/hub/mesh.yml"
+docker restart "$p-hub" >/dev/null
+while [ $(( $(date +%s) - t_join )) -lt 75 ]; do sleep 2; done
+docker start "$p-spoke-a" >/dev/null
+if wait_for 60 sh -c "docker exec $p-spoke-a facilitator check | grep -q 'EXPIRED'"; then
+  out="$(fx spoke-a check 2>&1 || true)"
+  case "$out" in *"facilitator node invite"*"facilitator node join --token"*) ok "check on the expired spoke says what to do: $(echo "$out" | grep EXPIRED | sed 's/.*EXPIRED/EXPIRED/')" ;;
+    *) no "check does not say what to do: $(echo "$out" | grep -i certificate)" ;; esac
+else no "spoke-a's certificate did not expire"; fx spoke-a check || true; fi
+if [ "$(docker inspect -f '{{.State.Running}}' "$p-spoke-a")" = true ]; then ok "the expired spoke-a keeps running, unlinked, until a person joins it again"
+else no "the expired spoke-a's container stopped"; docker logs "$p-spoke-a" 2>&1 | tail -20; fi
+wait_for 90 sh -c "docker exec $p-hub facilitator infra status | grep -q 'peers *healthy'" || true
+# the node image's entrypoint ends when its peers part does, and with no valid certificate that happens: a person brings the
+# container up again (the devhost: its restart) and joins it; the state volume is what the join writes into
+if [ "$(docker inspect -f '{{.State.Running}}' "$p-spoke-a")" != true ]; then
+  echo "note: the expired spoke-a's container stopped by itself:"; docker logs "$p-spoke-a" 2>&1 | tail -8; docker start "$p-spoke-a" >/dev/null
+fi
+wait_for 15 docker exec "$p-spoke-a" bash -c 'exec 3<>/dev/tcp/hub.corp.test/46359' || true
+if out="$(fx spoke-a node join --token "$(docker exec "$p-hub" facilitator node invite 2>/dev/null)" 2>&1)"; then ok "the expired spoke-a joined again: ${out#facilitator: }"
+else no "the expired spoke-a's join: $out"; fi
+docker restart "$p-spoke-a" >/dev/null
+if wait_for 150 seen spoke-a b1; then ok "spoke-a is linked to the hub again and lists b1"; else no "spoke-a not linked after its second join"; fx spoke-a check || true; fi
+if docker exec "$p-hub" facilitator audit show 2>&1 | grep -q 'node-rejoined.*spoke-a'; then ok "the hub's audit register holds node-rejoined for spoke-a"; else no "no node-rejoined entry"; fi
+agent spoke-b open pb a1 -- "@a1 you are back" >/dev/null 2>&1 || true
+if r="$(agent spoke-a answer a1 90 "back after the expiry")" && [ "$(echo "$r" | jget 'd["received"]["from"]')" = pb.spoke-b ]; then
+  ok "a1 on the re-joined spoke-a received spoke-b's message"; else no "a1 after the second join: ${r:-}"; fi
 
 # ---------------------------------------------------------------- revoke spoke-b
 if out="$(fx hub node revoke spoke-b --yes 2>&1)"; then ok "node revoke spoke-b: ${out#facilitator: }"; else no "node revoke: $out"; fi

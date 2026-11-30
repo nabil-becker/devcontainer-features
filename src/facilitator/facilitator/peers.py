@@ -1145,8 +1145,10 @@ class Daemon:
         if cur and cur.get("revoked"):
             _log_refusal(self.store, f"a join by {node}", "the node is revoked")
             return 403, {"error": f"the node {node} is revoked on this hub"}
-        if cur:
-            return 409, {"error": f"the node {node} has joined already (a second node needs another id)"}
+        try:
+            fp = identity.csr_check(str(req["csr"]))
+        except IdentityError as e:
+            return 400, {"error": str(e)}
         level = self.mesh.level_of_domain(self.domain)
         try:
             iss = identity.make_issuer(self.mesh, self.store, self.domain)
@@ -1154,7 +1156,21 @@ class Daemon:
         except IdentityError as e:
             self.err(f"join of {node}: {e}")
             return 503, {"error": f"the hub's issuer: {e}"}
-        r["nodes"][node] = {"serial": got["serial"], "joined": identity.now_utc(), "revoked": False, "domain": self.domain}
+        if cur:
+            # a known node that holds no valid certificate (off past its lifetime) joins again with a fresh token: the
+            # token, made by a person, is the consent. The key may differ from the first join's: allowed, and recorded.
+            old = cur.get("fp")
+            key = "same key" if old == fp else ("a new key" if old else "key of the first join not recorded")
+            row = dict(cur) | {"serial": got["serial"], "rejoined": identity.now_utc(), "revoked": False, "fp": fp,
+                               "rejoins": int(cur.get("rejoins", 0)) + 1, "rejoin_key": key}
+            r["nodes"][node] = row
+            try:
+                self.fac.audit.append("node-rejoined", node, "join token", f"serial {got['serial']}, {key}")
+            except Exception as e:          # noqa: BLE001
+                self.err(f"audit of the rejoin of {node}: {e}")
+        else:
+            r["nodes"][node] = {"serial": got["serial"], "joined": identity.now_utc(), "revoked": False,
+                                "domain": self.domain, "fp": fp}
         identity.save_roster(self.store, r)
         self.backup(r)
         host, port = mesh_mod.parse_addr(self.mesh.node["listen"][level])
