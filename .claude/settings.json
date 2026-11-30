@@ -17,7 +17,20 @@
     ],
     "deny": [
       "Read(./.env)",
-      "Read(./.env.*)"
+      "Read(./.env.*)",
+      "Read(./.devcontainer/.env)",
+      "Read(./.devcontainer/.env.*)",
+      "Read(//var/lib/devcontainer-features/facilitator/tokens/**)",
+      "Read(//var/lib/devcontainer-features/facilitator/keys/**)",
+      "Read(//var/lib/devcontainer-features/facilitator/secrets/**)",
+      "Read(//var/lib/devcontainer-features/facilitator/mesh/certs/**)",
+      "Read(//var/lib/devcontainer-features/facilitator/mesh/ca/**)",
+      "Read(//var/lib/devcontainer-features/ssh-agent-key/**)",
+      "Read(//var/lib/devcontainer-features/openbao/**)",
+      "Read(//var/lib/devcontainer-features/gh/**)",
+      "Read(//var/lib/devcontainer-features/kube-state/**)",
+      "Read(//var/lib/devcontainer-features/cloud-folder/rclone.conf)",
+      "Read(~/.ssh/**)"
     ]
   },
   "hooks": {
