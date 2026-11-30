@@ -670,3 +670,8 @@ renamed. Each project is a tree growing in its own ground.
   `dontAsk` mode, allowed only Read, Grep, Glob, the `task backlog:*` tasks and the facilitator's receive, reply and who. It is the one
   participant the node exposes to the mesh (`support: private`), so a request from another
   devcontainer never reaches the host. Decided 2026-11-30 (ADR-0090).
+- **Agent approval override**: the `approval` key in a `mesh.yml` `expose` entry written as a map
+  (`support: { level: private, approval: none }`): the receiving node applies it to cross-node messages
+  addressed to that agent instead of the level's setting, and the other agents keep the level's. It may
+  relax or tighten, is refused as `none` at `public` and on a `local` entry, and a message it lets through
+  is audited as `message-no-approval` (facilitator 0.9.3, ADR-0092).

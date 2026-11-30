@@ -1,7 +1,7 @@
 """The small subset of YAML the participant list and facilitator.yml are written in (the participant
 component's subset, components/participant/agents.sh): block maps and lists by indentation, plain,
-single- and double-quoted scalars, flow lists `[a, b]`, comments. No anchors, no multi-line strings,
-no flow maps. Keys are plain (letters, digits, `_ - . *`) or quoted. Errors name the file and line. Python's standard library has no YAML reader."""
+single- and double-quoted scalars, flow lists `[a, b]`, one-level flow maps `{k: v, k2: v2}` (0.9.3: mesh.yml's `expose` entry), comments. No anchors,
+no multi-line strings, no nested flow maps. Keys are plain (letters, digits, `_ - . *`) or quoted. Errors name the file and line. Python's standard library has no YAML reader."""
 from __future__ import annotations
 
 import re
@@ -35,6 +35,26 @@ def _strip_comment(s: str) -> str:
     return "".join(out).rstrip()
 
 
+def _split_flow(inner: str) -> list[str]:
+    """The comma-separated items of a flow list or map, commas inside quotes kept."""
+    items, cur, q = [], [], None
+    for c in inner:
+        if q:
+            cur.append(c)
+            if c == q:
+                q = None
+        elif c in "'\"":
+            q = c
+            cur.append(c)
+        elif c == ",":
+            items.append("".join(cur))
+            cur = []
+        else:
+            cur.append(c)
+    items.append("".join(cur))
+    return items
+
+
 def scalar(v: str, where: str, line: int):
     v = v.strip()
     if v.startswith('"'):
@@ -51,24 +71,17 @@ def scalar(v: str, where: str, line: int):
         inner = v[1:-1].strip()
         if not inner:
             return []
-        items, cur, q = [], [], None
-        for c in inner:
-            if q:
-                cur.append(c)
-                if c == q:
-                    q = None
-            elif c in "'\"":
-                q = c
-                cur.append(c)
-            elif c == ",":
-                items.append("".join(cur))
-                cur = []
-            else:
-                cur.append(c)
-        items.append("".join(cur))
-        return [scalar(x, where, line) for x in items]
+        return [scalar(x, where, line) for x in _split_flow(inner)]
     if v.startswith("{"):
-        raise YamlError(where, line, "write a map as key: value lines, not { }")
+        if not v.endswith("}"):
+            raise YamlError(where, line, f"a flow map must close on its line: {v}")
+        inner, out = v[1:-1].strip(), {}
+        for item in _split_flow(inner) if inner else []:
+            m = KEY_RE.fullmatch(item.strip())
+            if not m or m[2] is None or m[2].lstrip().startswith(("{", "[")):
+                raise YamlError(where, line, f"a flow map is {{key: value, ...}} with plain values: {v}")
+            out[_key(m[1])] = scalar(m[2], where, line)
+        return out
     if v in ("true", "True"):
         return True
     if v in ("false", "False"):

@@ -51,7 +51,13 @@ class Walker:
         out = []
         audit = {}
         try:
-            audit = {e["subject"]: e for e in self.fac.audit.events() if e["event"] in ("message-approved", "message-denied")}
+            events = self.fac.audit.events()
+            audit = {e["subject"]: e for e in events if e["event"] in ("message-approved", "message-denied")}
+            for e in events:
+                if e["event"] == "message-no-approval" and e["subject"] == mid:
+                    d = e.get("detail", "")
+                    who = d.split(":")[0].replace("agent override, ", "")
+                    out.append(f"{c}/{mid}  no approval: agent override, {who} ({d.split(': ', 1)[-1]}; audit entry {e['entry'][:12]})")
         except Exception:                      # noqa: BLE001 - the notice is the record; the audit register may be absent here
             pass
         for n in proj["notices"]:

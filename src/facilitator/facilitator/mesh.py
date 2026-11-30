@@ -35,7 +35,7 @@ from, whether a caller may reach an agent, which ports the role opens, and lock 
       corp.example: private
     expose:                      # handle or full SPIFFE ID -> the widest level it may be reached from
       "*": local
-      triage: private
+      triage: private            # or { level: private, approval: none }: the agent's own approval (0.9.3)
     limits:                      # per level: hops, budget, rate, copy, svid_ttl, max_packet
       private:
         hops: 4
@@ -189,6 +189,7 @@ class Mesh:
     node: dict = field(default_factory=dict)
     trust: dict = field(default_factory=dict)
     expose: dict = field(default_factory=dict)
+    expose_approval: dict = field(default_factory=dict)      # expose key -> a per-agent approval (the map form), 0.9.3
     limits_file: dict = field(default_factory=dict)
     findings: list = field(default_factory=list)
     exists: bool = False
@@ -260,6 +261,19 @@ class Mesh:
         if handle in self.expose:
             return self.expose[handle]
         return self.expose.get("*", "local")
+
+    def agent_approval(self, handle: str) -> tuple[str, str] | None:
+        """(the approval, where it came from) an agent's own expose entry sets for what is addressed to it, or None when it
+        sets none (the level's limits.<level>.approval then applies). Matched as exposure() matches: the full SPIFFE ID of
+        this node's agent, then the handle, then "*"."""
+        for k, v in self.expose_approval.items():
+            sid = parse_id(k)
+            if sid and sid.node == self.node_id and sid.handle == handle:
+                return v, f"mesh.yml expose.{k}"
+        for k in (handle, "*"):
+            if k in self.expose_approval:
+                return self.expose_approval[k], f"mesh.yml expose.{k}"
+        return None
 
     def limit(self, level: str, key: str, settings=None) -> tuple:
         """(the effective value, where it came from), by ruling AD's order: the preset's default, then the
@@ -418,9 +432,19 @@ def _check(m: Mesh, raw: dict, text: str) -> None:
             m.trust[d] = lv
     expose = raw.get("expose") or {}
     if not isinstance(expose, dict):
-        add("bad-value", "expose: a map of handle (or SPIFFE ID, or \"*\") to level", "expose")
+        add("bad-value", "expose: a map of handle (or SPIFFE ID, or \"*\") to a level, or to {level, approval}", "expose")
         expose = {}
-    for k, lv in expose.items():
+    for k, spec in expose.items():
+        ap = None
+        if isinstance(spec, dict):
+            extra = sorted(set(spec) - {"level", "approval"})
+            if extra or "level" not in spec:
+                add("bad-value", f"expose: {k}: the map form is {{level, approval}} (approval optional); "
+                                 + (f"{', '.join(extra)} is unknown" if extra else "level is missing"), "expose", k)
+                continue
+            lv, ap = spec["level"], spec.get("approval")
+        else:
+            lv = spec
         if k != "*" and not HANDLE_RE.fullmatch(str(k)) and parse_id(str(k)) is None:
             add("bad-value", f"expose: {k!r} is neither a handle, a SPIFFE ID nor \"*\"", "expose", k)
         elif lv == "public" and m.preset == "solo":
@@ -430,8 +454,17 @@ def _check(m: Mesh, raw: dict, text: str) -> None:
             add("bad-value", f"expose: {k}: {lv!r} is not a level (local, private, public)", "expose", k)
         elif ORDER[lv] > ORDER[m.ceiling] and lv != "public":
             add("above-ceiling", f"expose: {k}: {lv} is above the preset {m.preset}'s ceiling ({m.ceiling})", "expose", k)
+        elif ap is not None and ap not in APPROVALS:
+            add("bad-value", f"expose: {k}: approval {ap!r} is not one of {', '.join(APPROVALS)}", "expose", k, "approval")
+        elif ap is not None and lv == "local":
+            add("bad-value", f"expose: {k}: a local agent takes no approval (nothing from another node reaches it)", "expose", k, "approval")
+        elif ap == "none" and lv == "public":
+            add("bad-value", f"expose: {k}: approval none is refused at public; only an agent exposed private (locked down by "
+                             "its own settings) may skip approval, since a public caller is a stranger", "expose", k, "approval")
         else:
             m.expose[str(k)] = lv
+            if ap is not None:
+                m.expose_approval[str(k)] = ap
     limits = raw.get("limits") or {}
     if not isinstance(limits, dict):
         add("bad-value", "limits: a map of level to its keys", "limits")

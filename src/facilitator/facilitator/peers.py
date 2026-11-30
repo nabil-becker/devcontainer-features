@@ -819,6 +819,7 @@ class Daemon:
                 (self.store.convs / f"{conv}.json").unlink(missing_ok=True)
         try:
             self.fac.note_held(conv)           # every-message, per-conversation: mark in the record what waits here
+            self.fac.note_overrides(conv)      # and in the audit register what an agent's own approval let through
         except Exception as e:                 # noqa: BLE001 - a missing notice is not a lost message: it waits anyway
             self.err(f"{conv}: held notice not written: {e}")
         return []
