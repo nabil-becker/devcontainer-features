@@ -501,6 +501,30 @@ tasks:
           [ "$rc" -eq 0 ] && echo "common helper copies are up to date"
           exit "$rc"
 
+  backlog:list:
+    desc: 'List the open backlog items ($DEVHOST_RECORDS_DIR/TODO.md, else TODO.md), one per line; an optional filter after --, a word the item holds, e.g. task backlog:list -- facilitator. Read only; the support agent (.devcontainer/agents.yml) may run this and the other backlog:* tasks and nothing else that writes.'
+    silent: true
+    cmds:
+      - python3 {{.ROOT_DIR}}/local-features/devhost/share/python/backlog.py list {{.CLI_ARGS}}
+
+  backlog:add:
+    desc: 'Append one well-formed item to the backlog and say "Added <date>.": task backlog:add -- <id> "<title>" [owner] ["<body>"]; refuses (exit 2) a duplicate id or one that is not lower-case kebab-case, and text with a line break or a bold marker. Writes only the backlog file, atomically.'
+    silent: true
+    cmds:
+      - python3 {{.ROOT_DIR}}/local-features/devhost/share/python/backlog.py add {{.CLI_ARGS}}
+
+  backlog:tick:
+    desc: 'Tick an item: [ ] becomes [x] and " Done <date>[: outcome]." is appended, nothing else changes: task backlog:tick -- <id> ["<outcome>"]; refuses an unknown or already ticked id.'
+    silent: true
+    cmds:
+      - python3 {{.ROOT_DIR}}/local-features/devhost/share/python/backlog.py tick {{.CLI_ARGS}}
+
+  backlog:amend:
+    desc: 'Change an existing item the way the backlog allows: append an amend-<id> item saying what changes (the item itself is never rewritten): task backlog:amend -- <id> "<what changes>".'
+    silent: true
+    cmds:
+      - python3 {{.ROOT_DIR}}/local-features/devhost/share/python/backlog.py amend {{.CLI_ARGS}}
+
   components:check:
     desc: 'Fail if a Feature''s vendored copy of a shared component (src/<id>/<name>/ or local-features/<id>/<name>/ for each components/<name>/, e.g. src/claude-code/participant/) differs from the component anywhere in the folder: every file at every depth, a file missing from the copy and a file only in the copy (diff -r; __pycache__ ignored). Run `task components:sync` to refresh the copies. Part of lint.'
     silent: true

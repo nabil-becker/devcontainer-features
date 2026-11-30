@@ -665,3 +665,8 @@ renamed. Each project is a tree growing in its own ground.
   conversation with `@host` for a person to decide (anything that changes state), or refuse it (secrets such
   as an OpenBao token). Tested with Haiku; the prompt is `gated-agent/mesh-prompt.txt` in the reference
   architecture.
+
+- **Support agent**: the `support` agent of this repository's devhost: a resident agent on Claude Code (Haiku) in
+  `dontAsk` mode, allowed only Read, Grep, Glob, the `task backlog:*` tasks and the facilitator's receive, reply and who. It is the one
+  participant the node exposes to the mesh (`support: private`), so a request from another
+  devcontainer never reaches the host. Decided 2026-11-30 (ADR-0090).

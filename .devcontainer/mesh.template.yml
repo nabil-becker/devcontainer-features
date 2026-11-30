@@ -12,3 +12,7 @@ trust:
   workstation.example: private
 expose:
   "*": local          # an agent opts outward, never inward
+  support: private    # the support agent (agents.yml): the one agent other nodes can reach
+limits:
+  private:
+    approval: every-message   # gate A: each message from another node waits for a person's approval
