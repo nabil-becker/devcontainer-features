@@ -6,7 +6,9 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
-## [0.9.1] - 2026-11-30
+## [0.9.2] - 2026-11-30
+
+Version 0.9.1 was published from nabil-becker/the-stockroom (2026-11-26: newer node bundles downloaded from that repository's releases); 0.9.2 is this repository's next version until the facilitator moves there.
 
 A spoke that was off for more than its certificate's life (24 h by default) can join again. Rebuild the container (a hub: its
 image). Nothing to change; the default lifetime is unchanged.

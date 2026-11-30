@@ -30,7 +30,7 @@ Both fixes are made, and the stranded spoke is unblocked now by a workaround.
    (`limits.private.svid_ttl: 7d` in the hub's `mesh.yml`, at most 7 days; renewal is at half life). The default stays 24 hours.
 3. `check` tells the person which command to run when a certificate has expired.
 4. The change is checked by a Docker test that lets a spoke's certificate expire and then re-joins.
-   It ships as facilitator 0.9.1.
+   It ships as facilitator 0.9.2.
 5. Today, without waiting for the release, the stranded spoke is given a new node id and joined
    fresh with an invite from the hub.
 
@@ -60,8 +60,8 @@ Rejected: it opens a way to obtain a certificate without a valid one or a person
 - A spoke that was off for a long time recovers with one invite and one join command.
 - A longer lifetime widens the window in which a stolen certificate is usable; it is a per-node
   choice, not the default.
-- Until facilitator 0.9.1 is released, only the new-id workaround exists.
-- Consumers are told of the 0.9.1 bump before it is merged (ADR-0085).
+- Until facilitator 0.9.2 is released, only the new-id workaround exists.
+- Consumers are told of the 0.9.2 bump before it is merged (ADR-0085).
 
 ## Change log
 

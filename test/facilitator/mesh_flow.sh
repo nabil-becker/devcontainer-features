@@ -17,7 +17,7 @@
 # names a TLS refusal from the SLIM log; a revoked spoke is refused, by the hub and by the other spoke, and gets no
 # renewal; and both spokes run an agent named echo: each is reached by its qualified name (@echo.spoke-a,
 # @echo.spoke-b), and the bare @echo is refused with both names (ruling H5); a spoke stopped past its certificate's life
-# (1 m for the test) is refused, check says to join again, and a fresh token gives it a certificate and its link back (0.9.1). Removes every container, volume and
+# (1 m for the test) is refused, check says to join again, and a fresh token gives it a certificate and its link back (0.9.2). Removes every container, volume and
 # network it made, whatever happens.
 set -euo pipefail
 root="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -442,7 +442,7 @@ sed -i 's/hub_name: .*/hub_name: hub.corp.test/' "$tmp/spoke-a/mesh.yml"
 docker restart "$p-spoke-a" >/dev/null
 wait_for 60 seen spoke-a b1 || true
 
-# ---------------------------------------------------------------- a spoke off past its certificate's life joins again (0.9.1)
+# ---------------------------------------------------------------- a spoke off past its certificate's life joins again (0.9.2)
 # The hub issues 1 m certificates for a moment; spoke-a joins again (a node already in the roster: its person's fresh token is
 # the consent), is stopped past the expiry, comes back refused, and joins again with another token.
 printf 'limits:\n  private:\n    svid_ttl: 1m\n' >>"$tmp/hub/mesh.yml"

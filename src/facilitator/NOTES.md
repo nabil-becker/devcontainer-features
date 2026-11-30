@@ -390,7 +390,7 @@ as the first join**. The hub knows the node id, so it issues a new certificate f
 in the roster, a signed `node-rejoined` entry in the audit register) and keeps its card and what it signed. The token, single use
 and made by a person, is the consent. If the key in the request is not the one of the first join (a spoke whose volume was lost),
 the hub still issues, because the token is the authority, and says so plainly: the roster's `rejoin_key` and the audit entry read
-"a new key" (or "same key"; "key of the first join not recorded" for a node that joined before 0.9.1). A **revoked** node is refused
+"a new key" (or "same key"; "key of the first join not recorded" for a node that joined before 0.9.2). A **revoked** node is refused
 as before. On the spoke nothing needs clearing: `mesh.yml`, the key and the certificate are overwritten. `facilitator check` on a
 spoke whose certificate expired says this. A workstation that sleeps for days can lengthen the lifetime instead, on the hub:
 `limits.private.svid_ttl: 7d` (the longest allowed; it renews at half life, 3.5 days), the price being that a revoked spoke's link
@@ -1392,10 +1392,10 @@ the Directory's data) is kept. A new AGNTCY or CPython version is a new bundle (
 `release-bundle` and pinned in `digests.txt`. 0.x: the MCP tools, the packet fields and the CLI verbs may still
 change before 1.0.
 
-**From 0.9.0 to 0.9.1:** rebuild the container (a hub: its image). Nothing to change. New: `node join --token` for a node the hub already
+**From 0.9.0 to 0.9.2:** rebuild the container (a hub: its image). Nothing to change. New: `node join --token` for a node the hub already
 knows (a spoke whose certificate expired), the audit event `node-rejoined` (a 0.9.0 verifier flags an entry it does not know), the
 roster's `fp`, `rejoined`, `rejoins` and `rejoin_key`, `check`'s hint and its `svid_ttl`. The default lifetime stays 24 h. The bundle is
-0.9.1 (unreleased: until `release-bundle` runs and `digests.txt` pins it, the Feature builds it from its own source).
+0.9.2 (unreleased: until `release-bundle` runs and `digests.txt` pins it, the Feature builds it from its own source).
 
 **From 0.8.0 to 0.9.0:** rebuild the container. Nothing changes unless `mesh.yml` sets `limits.<level>.approval` to the new
 `every-message` or `per-conversation` (a node that does not is exactly 0.8.0's). New: those two values, `mail` and the turn hook
