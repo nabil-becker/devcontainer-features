@@ -275,6 +275,9 @@ jobs:
 
   feature:
     needs: pin
+    # A skipped bundle job (the bundle already released) would skip this one too: GitHub skips a job whose
+    # dependencies were skipped unless its condition says otherwise (the 0.9.0 rerun, 2026-11-30).
+    if: ${{ !cancelled() && !inputs.dry_run && needs.pin.result == 'success' }}
     uses: ./.github/workflows/release.yaml
     with:
       ref: ${{ needs.pin.outputs.sha }}
@@ -284,6 +287,7 @@ jobs:
 
   image:
     needs: [pin, feature]
+    if: ${{ !cancelled() && !inputs.dry_run && needs.pin.result == 'success' && needs.feature.result == 'success' }}
     uses: ./.github/workflows/release-node-image.yaml
     with:
       ref: ${{ needs.pin.outputs.sha }}
