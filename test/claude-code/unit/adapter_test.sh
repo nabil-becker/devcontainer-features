@@ -184,6 +184,8 @@ export AGENT_ADAPTER_CLAUDE_PROC="$T/proc"
 unset AGENT_ADAPTER_CLAUDE_STATE AGENT_SESSION_NAME  # the session a test runs in may set it
 # the agents Feature installed here (a devhost) has its own session-name template: never read it
 export AGENTS_SHARE_DIR="$T/agents-share"
+# a devhost with the facilitator registered must not wire these agents: no token folder here (participant 1.5.0)
+export FACILITATOR_HOME="$T/no-facilitator"
 records="$T/config/agent-adapter-claude/agents.tsv"
 table() { # rows: id sid name cwd kind pid state started
   : > "$FAKE_TABLE"; : > "$FAKE_CALLS"; rm -f "$T"/config/agent-adapter-claude/woken-*

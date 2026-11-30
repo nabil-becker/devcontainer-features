@@ -43,6 +43,21 @@
 #       registry-skills: split  # (participant 1.4.0, ADR-0074) split | shared | off: how its CLI
 #                             # keeps the agent's resolved skills; default
 #                             # COMPONENT_REGISTRY_SKILLS_MODE, else split
+#       prompt: .devcontainer/support-prompt.txt  # (participant 1.5.0) a file, repo-relative, the CLI
+#                             # adds to its system prompt at a fresh start (the adapter's business)
+#       facilitator: true     # (participant 1.5.0) true (default) | false: whether starting it wires it
+#                             # to the facilitator (below)
+#
+# The facilitator wiring (participant 1.5.0, backlog agents-facilitator-wiring). When `facilitator` is
+# on the PATH and the agent is registered (its token file FACILITATOR_HOME/tokens/<name> exists), every
+# call the component makes about that agent gives the adapter AGENT_FACILITATOR_HANDLE (the name) and
+# AGENT_FACILITATOR_TOKEN (read from that file; in the adapter's environment only, never written
+# anywhere), and, for a resident, AGENT_FACILITATOR_LOOP=1 (it begins the receive loop by itself). The
+# adapter makes the CLI's shared facilitator entry (once, no handle or token in it), starts the CLI with
+# FACILITATOR_HANDLE and FACILITATOR_TOKEN in its process environment and gives a resident its first
+# message. `facilitator: false` opts one agent out. A prompt: file reaches the adapter in
+# AGENT_PROMPT_FILE (an absolute path) whether or not the facilitator is there. All of them are empty on
+# every call about no agent, as AGENT_SESSION_NAME.
 #
 # The session name (2.1). The handle (the name above) stays the address: it keys the lease, the
 # record and every verb. The session name is the label the CLI shows, rendered from a template
@@ -112,6 +127,8 @@ export AGENT_SESSION_NAME=''
 # AGENT_MODEL (participant 1.3.0): the model of the agent's definition in the component registry,
 # set on the calls about that agent only, empty on every other call.
 export AGENT_MODEL=''
+# The facilitator wiring and the prompt (participant 1.5.0): set on the calls about one agent only.
+export AGENT_FACILITATOR_HANDLE='' AGENT_FACILITATOR_TOKEN='' AGENT_FACILITATOR_LOOP='' AGENT_PROMPT_FILE=''
 DEFAULT_FILE=.devcontainer/agents.yml
 
 warn() { printf 'agents: %s\n' "$*" >&2; }
@@ -190,7 +207,7 @@ resolve_file() {
 
 # The parser: the YAML subset above, one record per line out:
 #   I <n> <line>             an entry starts
-#   K <n> <key> <value>      name, cli, kind, folder, lifecycle, identity, lease, definition, default, session-name, attachment, description, registry-path, registry-skills
+#   K <n> <key> <value>      name, cli, kind, folder, lifecycle, identity, lease, definition, default, session-name, attachment, description, registry-path, registry-skills, prompt, facilitator
 #   L <n> <line>             the line of the entry's session-name key
 #   A <n>                    the entry has args
 #   G <n> <value>            one arg
@@ -281,7 +298,7 @@ function keyline(t,   k, v) {
     if (substr(v, 1, 1) == "[") { flow(v); return }
     fail("skills must be a list: skills: [review, plan], or one - value per line below it")
   }
-  if (k == "name" || k == "cli" || k == "kind" || k == "folder" || k == "lifecycle" || k == "identity" || k == "lease" || k == "definition" || k == "default" || k == "session-name" || k == "attachment" || k == "description" || k == "registry-path" || k == "registry-skills") {
+  if (k == "name" || k == "cli" || k == "kind" || k == "folder" || k == "lifecycle" || k == "identity" || k == "lease" || k == "definition" || k == "default" || k == "session-name" || k == "attachment" || k == "description" || k == "registry-path" || k == "registry-skills" || k == "prompt" || k == "facilitator") {
     if (v == "" || substr(v, 1, 1) == "#") fail("'" k "' has no value")
     if (k == "session-name" && substr(v, 1, 1) == "{") fail("a session-name that starts with { must be quoted: session-name: \"{machine} {handle}\"")
     if (k == "lease" && substr(v, 1, 1) == "{") fail("lease is one word, not a map: lease: container (or none)")
@@ -360,7 +377,7 @@ load_list() {
     die 2 "no agent list at $AF_ABS (from $AF_SOURCE); write one (see the agents Feature notes) (.devcontainer/participants.yml is the name to use) or set PARTICIPANTS_FILE (or AGENTS_FILE) to its path relative to $ROOT."
   fi
   out="$(awk "$PARSER" "$AF_ABS")"; rc=$?
-  N=0 ATTACH=() DESCR=() SKILLS=() NAME=() CLI=() KIND=() FOLDER=() ARGS=() LINE=() HASARGS=() LIFE=() IDENT=() LEASE=() DEF=() DFLT=() SNKEY=() SNSET=() SNLINE=() SNAME=() REGPATH=() SKSRC=() LSKILLS=() RMODEL=() RFROM=() RNOTE=() REGSK=()
+  N=0 ATTACH=() DESCR=() SKILLS=() NAME=() CLI=() KIND=() FOLDER=() ARGS=() LINE=() HASARGS=() LIFE=() IDENT=() LEASE=() DEF=() DFLT=() SNKEY=() SNSET=() SNLINE=() SNAME=() REGPATH=() SKSRC=() LSKILLS=() RMODEL=() RFROM=() RNOTE=() REGSK=() PROMPT=() FACIL=()
   resolve_template
   while IFS=$'\t' read -r rec a b c; do
     case "$rec" in
@@ -372,6 +389,8 @@ load_list() {
            attachment) ATTACH[a]="$c" ;; description) DESCR[a]="$c" ;;
            registry-path) REGPATH[a]="$c" ;;
            registry-skills) REGSK[a]="$c" ;;
+           prompt) PROMPT[a]="$c" ;;
+           facilitator) FACIL[a]="$c" ;;
          esac ;;
       L) SNLINE[a]="$b" ;;
       A) HASARGS[a]=1 ;;
@@ -473,6 +492,16 @@ check_v2() {
     '' | split | shared | off) ;;
     *) warn "$at: registry-skills '${REGSK[i]}' must be split, shared or off"; V2ERRS=$((V2ERRS + 1)) ;;
   esac
+  # facilitator and prompt (participant 1.5.0)
+  case "${FACIL[i]:-}" in
+    '' | true | false) ;;
+    *) warn "$at: facilitator '${FACIL[i]}' must be true or false"; V2ERRS=$((V2ERRS + 1)) ;;
+  esac
+  if [ -n "${PROMPT[i]:-}" ]; then
+    case "${PROMPT[i]}" in
+      /* | ../* | */../* | .. | */..) warn "$at: prompt '${PROMPT[i]}' must be a path inside the repository (relative, no ..)"; V2ERRS=$((V2ERRS + 1)) ;;
+    esac
+  fi
   case "${DFLT[i]:-}" in
     '' | false) DFLT[i]='' ;;
     true)
@@ -720,10 +749,34 @@ list_failed() {
   fi
 }
 
+# fac_env <i>: FAC_H, FAC_T, FAC_L and FAC_P for entry i (all empty when none applies): the handle and
+# token of its facilitator wiring (the facilitator is installed, the agent is registered and does not
+# opt out with facilitator: false), 1 in FAC_L for a resident, and the absolute path of its prompt:
+# file when that file is there.
+fac_env() {
+  local i="$1" tf
+  FAC_H='' FAC_T='' FAC_L='' FAC_P=''
+  if [ "${FACIL[i]:-}" != false ] && command -v facilitator >/dev/null 2>&1; then
+    tf="${FACILITATOR_HOME:-/var/lib/devcontainer-features/facilitator}/tokens/${NAME[i]}"
+    if [ -s "$tf" ]; then
+      FAC_T="$(head -n 1 "$tf" 2>/dev/null | tr -d '\r\n')"
+      if [ -n "$FAC_T" ]; then FAC_H="${NAME[i]}"; [ "${KIND[i]:-}" = resident ] && FAC_L=1; fi
+    fi
+  fi
+  if [ -n "${PROMPT[i]:-}" ]; then
+    if [ -f "$ROOT/${PROMPT[i]}" ]; then FAC_P="$ROOT/${PROMPT[i]}"
+    else warn "${NAME[i]}: its prompt file ${PROMPT[i]} is not in $ROOT; starting without it."; fi
+  fi
+  return 0
+}
+
 call() { # call <verb> <i> [adapter flags]: the adapter for entry i, CLI args after --
   local verb="$1" i="$2"; shift 2
   args_of "$i"
-  AGENT_SESSION_NAME="${SNAME[i]:-${NAME[i]}}" AGENT_MODEL="${RMODEL[i]:-}" "$ADAPTER" "$verb" "${NAME[i]}" "$DIR" "$@" -- ${CLIARGS[@]+"${CLIARGS[@]}"} ${PASS[@]+"${PASS[@]}"}
+  fac_env "$i"
+  AGENT_SESSION_NAME="${SNAME[i]:-${NAME[i]}}" AGENT_MODEL="${RMODEL[i]:-}" \
+    AGENT_FACILITATOR_HANDLE="$FAC_H" AGENT_FACILITATOR_TOKEN="$FAC_T" AGENT_FACILITATOR_LOOP="$FAC_L" AGENT_PROMPT_FILE="$FAC_P" \
+    "$ADAPTER" "$verb" "${NAME[i]}" "$DIR" "$@" -- ${CLIARGS[@]+"${CLIARGS[@]}"} ${PASS[@]+"${PASS[@]}"}
 }
 
 # call_out <verb> <i>: call, stdin from /dev/null, its stdout in OUT. Through a file, not a pipe,

@@ -8,6 +8,24 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
+## [1.15.0] - 2026-11-30
+
+### Added
+
+- **A participant's start wires it to the facilitator** (participant component 1.5.0, backlog
+  `agents-facilitator-wiring`). `agent-adapter-claude` takes `AGENT_FACILITATOR_HANDLE` and
+  `AGENT_FACILITATOR_TOKEN` (set by `agents` only when the facilitator is installed and the agent is
+  registered): it makes the shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator
+  mcp`, no handle or token in it; an entry already there is left alone) and starts or wakes `claude` with
+  `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in its process environment only. For a resident
+  (`AGENT_FACILITATOR_LOOP=1`) a fresh background start gets the first message "go: call the facilitator
+  receive tool now ...", so it begins the loop by itself; a wake stays bare (a woken conversation continues
+  where it was; one that was waiting in `receive` needs a message from a person to start the loop again).
+- **`prompt:`** (`AGENT_PROMPT_FILE`): the file is passed as `--append-system-prompt-file` at a fresh start,
+  unless the agent's `args` already name one.
+- Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an
+  agent out with `facilitator: false` in its list entry.
+
 ## [1.14.2] - 2026-11-24
 
 ### Changed

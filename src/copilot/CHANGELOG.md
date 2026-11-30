@@ -6,6 +6,15 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.4.0] - 2026-11-30
+
+### Added
+
+- The participant component 1.5.0 (carried inside this Feature): the list takes `prompt:` and
+  `facilitator: false`, and `agents` passes the facilitator wiring to the adapter in
+  `AGENT_FACILITATOR_*` and `AGENT_PROMPT_FILE`. `agent-adapter-copilot` does not use them yet, so a Copilot
+  agent starts as before. Nothing to do.
+
 ## [0.3.1] - 2026-11-24
 
 ### Changed
