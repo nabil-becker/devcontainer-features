@@ -113,7 +113,7 @@ expose: {"*": local, triage: private, greeter: public}
 facilitator node invite                       # a token: single use, 15 minutes, carries the hash of the CA bundle
 facilitator node peer --token <token>
 # a public node joining: on the issuer, then on the public node, then on the issuer
-facilitator node invite --level public        # a 15 minute window; prints the info to hand over by a channel of your own
+facilitator node invite --policy public        # a 15 minute window; prints the info to hand over by a channel of your own
 facilitator node request <info>               # on the public node: its key, signed
 facilitator node requests; facilitator node approve <id>   # on the issuer: a person's act, a signed audit entry
 facilitator node collect                      # on the public node: the certificate (1 h), the bundle, the mesh secret

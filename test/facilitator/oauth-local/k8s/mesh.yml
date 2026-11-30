@@ -1,5 +1,6 @@
 # The hub of workstation.example (as the rancher-desktop overlay), with the one public agent for the OAuth test.
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1
@@ -14,6 +15,3 @@ trust:
 expose:
   jester: public
   "*": local
-limits:
-  public:
-    http_receive_wait: 25s

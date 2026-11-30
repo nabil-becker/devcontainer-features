@@ -1,5 +1,6 @@
 # The sample hub's mesh.yml (compose.yml mounts it read-only at /etc/facilitator/mesh.yml): the hub of corp.example.
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

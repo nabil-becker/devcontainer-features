@@ -1576,3 +1576,8 @@ summary = "The only participant this repository's devhost exposes to the mesh: a
 type = "mechanism"
 term = "Agent approval override"
 summary = "The approval key in a mesh.yml expose map entry: the receiving node applies it to one agent instead of the level's setting; none is refused at public."
+
+[policy]
+type = "mechanism"
+term = "Policy"
+summary = "A named, unordered group of settings a node defines in mesh.yml; the mesh's expose joins agents to policies, many to many, and local is the one built-in."

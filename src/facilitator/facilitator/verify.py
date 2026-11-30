@@ -124,7 +124,7 @@ class Walker:
             if m["hops"] == 0:
                 if via and via.get("transport") == "http":
                     lines.append(f"{c}/{mid}  the chain begins with an HTTP client the node vouches for ({via.get('client')}); "
-                                 "a person approved it (or the level needs no approval)")
+                                 "a person approved it (or the policy needs no approval)")
                 elif m["from"] not in proj["thread"]["humans"]:
                     self.problems.append(f"{c}/{mid}: the root is by {m['from']}, not by a human of the conversation")
                 if m["root"] != mid:

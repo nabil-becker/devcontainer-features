@@ -3,6 +3,9 @@
 # host.docker.internal. `facilitator node join --token <token>` (a person's act) writes node.hub, hub_name,
 # hub_node and domain below.
 preset: team
+policies:
+  include: starter
+  private: {copy: member, approval: every-message, svid_ttl: 24h, max_packet: 256KiB, http_receive_wait: 60s}   # gate A: each message from another node waits for a person's approval
 role: spoke
 node:
   id: nabil-becker-devcontainer-features   # this devhost's name on the mesh (the Operator, 2026-11-30)
@@ -13,6 +16,3 @@ trust:
 expose:
   "*": local          # an agent opts outward, never inward
   support: private    # the support agent (agents.yml): the one agent other nodes can reach
-limits:
-  private:
-    approval: every-message   # gate A: each message from another node waits for a person's approval

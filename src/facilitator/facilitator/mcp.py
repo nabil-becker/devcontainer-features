@@ -149,7 +149,7 @@ def mail_text(r: dict) -> str:
     for h in r.get("held", []):
         age = h["age"]
         ago = f"{age // 86400} d" if age >= 86400 else f"{age // 3600} h" if age >= 3600 else f"{age // 60} min"
-        out += (f"\nHELD {h['message_id']} from {h['from']} (node {h['node']}, {h['level']}, {h['mode']}) in {h['conversation']}, "
+        out += (f"\nHELD {h['message_id']} from {h['from']} (node {h['node']}, policy {h['level']}, {h['mode']}) in {h['conversation']}, "
                 f"{ago} ago: {h['line']}" + (" (older than 7 days: never delivered)" if h["expired"] else "")
                 + f"\n  approve: the approve tool or facilitator approve {h['message_id']}; deny: the deny tool or facilitator deny {h['message_id']}")
     for a in r.get("approvals", []):

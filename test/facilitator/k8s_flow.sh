@@ -113,7 +113,7 @@ fxh register triage >/dev/null
 mkspoke() { # <name> <agent>: a spoke container reaching the hub through the machine
   local n="$1" a="$2" d="$tmp/$1"
   mkdir -p "$d"
-  printf 'preset: team\nrole: spoke\nnode:\n  id: %s\nexpose:\n  "*": local\n  %s: private\n  p%s: private\n' "$n" "$a" "$a" >"$d/mesh.yml"
+  printf 'preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: %s\nexpose:\n  "*": local\n  %s: private\n  p%s: private\n' "$n" "$a" "$a" >"$d/mesh.yml"
   printf 'participants:\n  - name: %s\n    cli: claude\n    kind: resident\n    attachment: mcp\n    description: agent of %s\n' "$a" "$n" >"$d/participants.yml"
   printf 'facilitator:\n  humans: [p%s]\n' "$a" >"$d/facilitator.yml"
   chmod -R a+rwX "$d"

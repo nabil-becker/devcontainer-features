@@ -185,12 +185,10 @@ facilitator:
 YML
   cat >"$repo/.devcontainer/mesh.yml" <<'YML'
 preset: team
+policies: starter
 expose:
   jester: public
   "*": local
-limits:
-  public:
-    http_receive_wait: 25s
 YML
   fx() { (cd "$repo" && "$py" -I "$tree/bin/facilitator" "$@"); }
   fx register --all --no-directory >/dev/null

@@ -22,7 +22,7 @@ A participant entry of a card may carry an opaque `badge` (ruling ID2, AGNTCY Id
 signature covers and lock two ignores; a later slice verifies it (see the NOTES, "Agent badges").
 
 A **card** is how a node says who it is and which of its participants the mesh may reach: its certificate,
-its facilitator's packet key, and each participant exposed at least as wide as its domain's level, with its
+its facilitator's packet key, and each participant its owner exposed to the receiver's policy, with its
 packet key; signed with the node's certificate key. Lock two (mesh.Mesh.admit) runs on the certificate, and
 the card's signature binds the packet keys to that certificate: a packet's SPIFFE ID comes from its signer's
 key and this roster of cards (proposal 5.2's fallback, an issuer-vouched binding instead of one key)."""
@@ -229,9 +229,9 @@ class Store:
     def bundle(self, domain: str) -> Path:
         return self.dom(domain) / "bundle.pem"
 
-    def bundles(self, trust: dict[str, str], level: str | None = None) -> dict[str, Path]:
-        """{domain: bundle file} of the domains in trust (of one level when given) that have a bundle on disk."""
-        return {d: self.bundle(d) for d, lv in trust.items() if (level is None or lv == level) and self.bundle(d).is_file()}
+    def bundles(self, trust: dict[str, str], policy: str | None = None) -> dict[str, Path]:
+        """{domain: bundle file} of the domains in trust (of one policy when given) that have a bundle on disk."""
+        return {d: self.bundle(d) for d, lv in trust.items() if (policy is None or lv == policy) and self.bundle(d).is_file()}
 
     def write_bundle(self, domain: str, pem: str) -> None:
         self.dom(domain).mkdir(parents=True, exist_ok=True)
@@ -305,7 +305,7 @@ class Store:
 
 def make_card(store: Store, domain: str, node_id: str, facilitator_key: str, participants: list[dict]) -> dict:
     """This node's card in a domain, signed with its certificate key. `participants`: [{handle, key, kind,
-    exposure, description?, skills?, cid?}] already filtered to those the domain's level may reach."""
+    exposure, description?, skills?, cid?}] already filtered to those the receiver's policy may reach."""
     pem = store.cert(domain).read_text()
     body = {"v": 1, "node": node_id, "domain": domain, "id": f"spiffe://{domain}/node/{node_id}", "cert": pem,
             "facilitator": facilitator_key, "participants": sorted(participants, key=lambda p: p["handle"]),
@@ -314,8 +314,8 @@ def make_card(store: Store, domain: str, node_id: str, facilitator_key: str, par
 
 
 def check_card(card: dict, m: "mesh_mod.Mesh", bundles: dict[str, Path], revoked=frozenset()) -> tuple[bool, str, str]:
-    """Lock two on a card: (admitted, level, why). The certificate chains to a domain's bundle, its ID's domain
-    is that domain (else: an impostor), the domain is trusted at a level within the preset, the node is not
+    """Lock two on a card: (admitted, policy, why). The certificate chains to a domain's bundle, its ID's domain
+    is that domain (else: an impostor), the domain is trusted under a policy this node defines, the node is not
     revoked, the card's node and ID agree with the certificate, and the card is signed by the certificate's key."""
     if not isinstance(card, dict) or card.get("v") != 1 or not isinstance(card.get("cert"), str):
         return False, "", "not a card"
@@ -335,12 +335,12 @@ def check_card(card: dict, m: "mesh_mod.Mesh", bundles: dict[str, Path], revoked
     if not verify_bytes(info["pubkey_pem"], canonical(body), card.get("sig", "")):
         return False, "", "the card's signature is not its certificate key's"
     for p in card.get("participants", []):
-        if not mesh_mod.HANDLE_RE.fullmatch(str(p.get("handle", ""))) or p.get("exposure") not in mesh_mod.LEVELS:
-            return False, "", f"a participant entry is malformed: {p!r}"
+        ex = p.get("exposure")
+        if not mesh_mod.HANDLE_RE.fullmatch(str(p.get("handle", ""))) or not isinstance(ex, list) \
+                or not all(isinstance(x, str) for x in ex):
+            return False, "", f"a participant entry is malformed (exposure is the sender's list of policy names): {p!r}"
         if "badge" in p and not (isinstance(p["badge"], str) and len(p["badge"]) <= 8192):
             return False, "", f"a participant's badge is malformed (an opaque string up to 8 KiB): {p.get('handle')}"
-        if not mesh_mod.reach_ok(level, p["exposure"]):
-            return False, "", f"the card lists {p['handle']} exposed {p['exposure']}, narrower than {level}"
     return True, level, why
 
 
@@ -924,10 +924,10 @@ def window_open(store: Store, now: float | None = None) -> bool:
 def add_request(store: Store, node: str, domain: str, csr_pem: str, secret_hash: str, now: float | None = None) -> dict:
     """A public node's join request: its node id and key, waiting for a person (`node approve`). The node id is its
     own claim until a person approves its key for that domain. One pending request per node id; a request
-    window (`node invite --level public`) must be open; at most MAX_PENDING_REQUESTS wait."""
+    window (`node invite --policy <stranger policy>`) must be open; at most MAX_PENDING_REQUESTS wait."""
     now = time.time() if now is None else now
     if not window_open(store, now):
-        raise IdentityError("no request window is open on this node (a person runs `facilitator node invite --level public`)")
+        raise IdentityError("no request window is open on this node (a person runs `facilitator node invite --policy <stranger policy>`)")
     fp = csr_check(csr_pem)
     rows = requests(store)
     if sum(1 for r in rows if r["status"] == "pending") >= MAX_PENDING_REQUESTS:

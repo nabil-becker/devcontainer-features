@@ -19,6 +19,9 @@ import tempfile  # noqa: E402
 from facilitator import identity, mesh  # noqa: E402
 
 HUB = """preset: team
+policies:
+  include: starter
+  private: {copy: member, approval: none, svid_ttl: 24h, max_packet: 256KiB, http_receive_wait: 60s, hops: 4}
 role: hub
 node:
   id: hub-1
@@ -37,9 +40,6 @@ expose:
   "*": local
   triage: private
   "spiffe://corp.test/node/hub-1/agent/scribe": private
-limits:
-  private:
-    hops: 4
 """
 
 
@@ -51,9 +51,9 @@ def m_(text):
 
 def test_defaults_solo_standalone():
     m = mesh.Mesh(None)
-    assert (m.preset, m.role, m.ceiling) == ("solo", "standalone", "local")
+    assert (m.preset, m.role, m.policies) == ("solo", "standalone", {})
     assert m.open_ports() == [] and m.listeners() == {}
-    assert m.exposure("anyone") == "local"
+    assert m.exposure("anyone") == () and m.reaches(mesh.LOCAL, "anyone") and not m.reaches("private", "anyone")
 
 
 def test_hub_file_parses():
@@ -61,14 +61,14 @@ def test_hub_file_parses():
     assert not m.findings, m.findings
     assert (m.preset, m.role, m.node_id, m.domain, m.home_domain) == ("team", "hub", "hub-1", "corp.test", "hub-1.local")
     assert m.trust == {"corp.test": "private", "partner.test": "private"}
-    assert m.exposure("triage") == "private" and m.exposure("scribe") == "private" and m.exposure("other") == "local"
-    assert m.level_of_domain("hub-1.local") == "local" and m.level_of_domain("nowhere.test") is None
+    assert m.exposure("triage") == ("private",) and m.exposure("scribe") == ("private",) and m.exposure("other") == ()
+    assert m.policy_of_domain("hub-1.local") == "local" and m.policy_of_domain("nowhere.test") is None
 
 
 def test_findings_name_line_and_rule():
     text = ("preset: wide\nrole: mesh\nnode:\n  id: Bad_Id\n  colour: blue\ntrust:\n  corp.test: public\n"
             "  hub.local: private\nexpose:\n  jester: public\n  \"*\": nowhere\nlimits:\n  private:\n    hops: 0\n"
-            "    copy: member\n  public:\n    copy: full\nextra: 1\n")
+            "    copy: member\n  public:\n    copy: full\nextra: 1\npolicies: starter\n")
     m = m_(text)
     got = {(f.rule, f.line) for f in m.findings}
     msgs = " | ".join(f.message for f in m.findings)
@@ -76,30 +76,29 @@ def test_findings_name_line_and_rule():
     assert ("bad-value", 2) in got and "hub or peer" in msgs                    # role
     assert ("bad-value", 4) in got                                   # node.id
     assert ("unknown-key", 5) in got                                 # node.colour
-    assert ("above-ceiling", 7) in got                               # public trust under the default solo
     assert ("unknown-key", 18) in got                                # extra
     assert ("bad-value", 14) in got and ("bad-value", 17) in got     # hops 0, public copy full
-    assert any(f.rule == "bad-value" and "nowhere" in f.message for f in m.findings)
+    assert any(f.rule == "unknown-policy" and "nowhere" in f.message for f in m.findings)
 
 
 def test_above_ceiling_and_home_domain():
-    m = m_("preset: solo\ntrust:\n  corp.test: private\nnode:\n  id: n1\n")
-    assert [f.rule for f in m.findings] == ["above-ceiling"], m.findings
-    m = m_("preset: team\nnode:\n  id: n1\ntrust:\n  n1.local: private\n")
+    m = m_("preset: solo\npolicies: starter\ntrust:\n  corp.test: private\nnode:\n  id: n1\n")
+    assert not m.findings, m.findings                                  # no preset floors: any level may be named
+    m = m_("preset: team\npolicies: starter\nnode:\n  id: n1\ntrust:\n  n1.local: private\n")
     assert [f.rule for f in m.findings] == ["home-domain"], m.findings
 
 
 def test_roles_need_what_they_need():
-    m = m_("preset: team\nrole: hub\ntrust:\n  corp.test: private\n")
+    m = m_("preset: team\npolicies: starter\nrole: hub\ntrust:\n  corp.test: private\n")
     assert {f.rule for f in m.findings} == {"role-needs"} and len(m.findings) == 3, m.findings
-    m = m_("preset: team\nrole: spoke\nnode:\n  listen:\n    private: 0.0.0.0:1\n")
+    m = m_("preset: team\npolicies: starter\nrole: spoke\nnode:\n  listen:\n    private: 0.0.0.0:1\n")
     assert any("opens nothing" in f.message for f in m.findings)
-    m = m_("preset: solo\nrole: spoke\n")
+    m = m_("preset: solo\npolicies: starter\nrole: spoke\n")
     assert any(f.rule == "above-ceiling" for f in m.findings)
 
 
 def test_invalid_file_runs_standalone():
-    m = m_("preset: team\nrole: hub\n")
+    m = m_("preset: team\npolicies: starter\nrole: hub\n")
     e = mesh.effective(m)
     assert e.role == "standalone" and e.preset == "solo" and e.listeners() == {} and e.findings
 
@@ -107,12 +106,12 @@ def test_invalid_file_runs_standalone():
 def test_write_node_round_trip():
     with tempfile.TemporaryDirectory() as t:
         p = Path(t) / "mesh.yml"
-        p.write_text("expose:\n  \"*\": local\n  a1: private\n")
+        p.write_text("policies: starter\nexpose:\n  \"*\": local\n  a1: private\n")
         mesh.write_node(p, {"id": "spoke-a", "hub": "hub.corp.test:46358", "hub_name": "hub.corp.test", "hub_node": "hub-1",
                             "domain": "corp.test"}, role="spoke", trust={"corp.test": "private"})
         m = mesh.parse(p.read_text(), p)
         assert not m.findings, (p.read_text(), m.findings)
-        assert m.role == "spoke" and m.preset == "team" and m.domain == "corp.test" and m.exposure("a1") == "private"
+        assert m.role == "spoke" and m.preset == "team" and m.domain == "corp.test" and m.exposure("a1") == ("private",)
 
 
 # ---------------------------------------------------------------- limits and the reach rule
@@ -124,7 +123,7 @@ def test_limits_order():
         s = settings.load()
         m = m_(HUB)
         assert m.limit("local", "hops", s)[0] == 5 and "FACILITATOR_HOP_LIMIT" in m.limit("local", "hops", s)[1]
-        assert m.limit("private", "hops", s) == (4, "mesh.yml limits.private.hops")
+        assert m.limit("private", "hops", s) == (4, "policy private (mesh.yml)")
         assert m.limit("private", "budget", s)[0] == 40
         assert m.limit("private", "copy", s)[0] == "member" and m.limit("local", "copy", s)[0] == "full"
         assert m.limit("public", "hops", s)[0] == 2           # no option applies to public
@@ -134,11 +133,16 @@ def test_limits_order():
 
 
 def test_reach_rule_table():
-    table = {("local", "local"): True, ("local", "private"): True, ("local", "public"): True,
-             ("private", "local"): False, ("private", "private"): True, ("private", "public"): True,
-             ("public", "local"): False, ("public", "private"): False, ("public", "public"): True}
-    for (caller, exposure), want in table.items():
-        assert mesh.reach_ok(caller, exposure) is want, (caller, exposure)
+    """Membership, not order: an agent is reachable through a policy only when it is exposed through that policy."""
+    m = m_("policies: starter\nexpose:\n  priv: private\n  pub: public\n  both: [private, public]\n  mine: local\n")
+    assert not m.findings, m.findings
+    table = {(mesh.LOCAL, "priv"): True, (mesh.LOCAL, "mine"): True, (mesh.LOCAL, "nobody"): True,
+             ("private", "priv"): True, ("private", "pub"): False, ("private", "both"): True, ("private", "mine"): False,
+             ("public", "priv"): False, ("public", "pub"): True, ("public", "both"): True, ("public", "nobody"): False,
+             ("gold", "both"): False}
+    for (caller, handle), want in table.items():
+        assert m.reaches(caller, handle) is want, (caller, handle)
+    assert m.exposure("both") == ("private", "public") and m.exposure("mine") == ()
 
 
 # ---------------------------------------------------------------- lock two, as decisions
@@ -159,9 +163,12 @@ def test_lock_two_decisions():
         assert got_ok is ok, (claimed, ca, why)
         assert (level == want) if ok else (want in why), (claimed, why)
     # the wrong level: a domain mapped to a level above the preset's ceiling never admits
-    solo = mesh.Mesh(None, preset="solo", trust={"corp.test": "private"})
-    ok, _, why = solo.admit("spiffe://corp.test/node/x", "corp.test")
-    assert not ok and "ceiling" in why, why
+    solo = mesh.Mesh(None, preset="solo", trust={"corp.test": "private"}, policies=m_("policies: starter\n").policies)
+    ok, lv, _ = solo.admit("spiffe://corp.test/node/x", "corp.test")
+    assert ok and lv == "private"                                       # no preset floors
+    gone = mesh.Mesh(None, trust={"corp.test": "gold"}, policies=m_("policies: starter\n").policies)
+    ok, _, why = gone.admit("spiffe://corp.test/node/x", "corp.test")
+    assert not ok and "does not define" in why, why
 
 
 # ---------------------------------------------------------------- lock two, on real certificates
@@ -196,7 +203,7 @@ def _card(store_home: Path, d: Path, ca, node: str, domain: str, uri: str | None
     os.replace(key, st.key(domain))
     st.cert(domain).write_text(pem)
     parts = [{"handle": "a1", "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPwI58rTvWzqSQWDprqGYWqaO0+u6fBuHMKkxtN2ibyd",
-              "kind": "agent", "exposure": "private"}]
+              "kind": "agent", "exposure": ["private"]}]
     return identity.make_card(st, domain, node, "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA" + "B" * 42 + "=", parts)
 
 
@@ -305,8 +312,8 @@ def test_check_lint_contract():
         r = _cli({}, "check", "--format", "json", str(bad))
         assert r.returncode == 1 and json.loads(r.stdout)[0]["rule"] == "bad-value"
         r = subprocess.run([sys.executable, "-I", str(helpers.SRC / "bin" / "facilitator"), "check", "-"],
-                           input="trust:\n  x.test: public\n  y.test: nowhere\n", capture_output=True, text=True)
-        assert r.returncode == 1 and r.stdout.startswith("-:2: above-ceiling"), r.stdout
+                           input="policies: starter\ntrust:\n  x.test: public\n  y.test: nowhere\n", capture_output=True, text=True)
+        assert r.returncode == 1 and r.stdout.startswith("-:4: unknown-policy"), r.stdout
         r = _cli({}, "check", str(Path(t) / "missing.yml"))
         assert r.returncode == 2
 
@@ -314,8 +321,8 @@ def test_check_lint_contract():
 # ---------------------------------------------------------------- ports and the SLIM configuration each role renders
 
 def test_ports_per_role():
-    assert m_("preset: team\nrole: standalone\n").open_ports() == []
-    spoke = m_("preset: team\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
+    assert m_("preset: team\npolicies: starter\nrole: standalone\n").open_ports() == []
+    spoke = m_("preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
                "  hub_node: hub-1\n  domain: corp.test\ntrust:\n  corp.test: private\n")
     assert not spoke.findings and spoke.open_ports() == [] and spoke.listeners() == {}
     hub = m_(HUB)
@@ -343,12 +350,12 @@ def test_slim_config_per_role():
     try:
         text = Path(fac.infra().render("slim")).read_text()
         assert '"127.0.0.1:' in text and '"0.0.0.0:46358"' in text and "client_ca" in text, text
-        lv = fac.state.home / "mesh" / "certs" / "level-private.pem"
+        lv = fac.state.home / "mesh" / "certs" / "policy-private.pem"
         assert lv.read_text() == "x\nx\n"                       # both private domains' bundles, nothing else
         assert "connection_type" not in text
     finally:
         e.close()
-    spoke = ("preset: team\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
+    spoke = ("preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
              "  hub_node: hub-1\n  domain: corp.test\ntrust:\n  corp.test: private\n")
     e, fac = _render(spoke, ["corp.test"])
     try:
@@ -391,7 +398,7 @@ def test_directory_per_role():
         assert pid.startswith("12D3KooW") and pid == fac.infra().dir_peer_id()                # stable, from its key
     finally:
         e.close()
-    spoke = ("preset: team\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
+    spoke = ("preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: s1\n  hub: hub.corp.test:46358\n  hub_name: hub.corp.test\n"
              "  hub_node: hub-1\n  domain: corp.test\n  directory:\n    peering: true\ntrust:\n  corp.test: private\n")
     e, fac = _render(spoke, ["corp.test"])
     try:

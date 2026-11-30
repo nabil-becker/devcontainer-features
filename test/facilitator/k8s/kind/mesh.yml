@@ -1,5 +1,6 @@
 # bundles/facilitator/k8s/overlays/rancher-desktop/mesh.yml plus one exposed agent (the test's hub has triage).
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

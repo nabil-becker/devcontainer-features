@@ -49,6 +49,7 @@ from facilitator.participants import Issuer  # noqa: E402
 
 RES = "https://node.example/mcp"
 MESH = """preset: team
+policies: starter
 expose:
   jester: public
   "*": local

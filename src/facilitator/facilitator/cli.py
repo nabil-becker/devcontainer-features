@@ -137,6 +137,9 @@ def tls_refusals(fac, lines: int = 400) -> dict[str, int]:
     return out
 
 
+NO_POLICIES_HINT = "add `policies: starter` or your own policies to mesh.yml"
+
+
 def mesh_parts(fac) -> list[tuple]:
     """check's lines for the mesh (slice N3): the file and its findings, the role, the certificate, what is open
     beyond loopback (ADR-0071), the hub, TLS refusals from the SLIM log and lock two's refusals."""
@@ -148,6 +151,13 @@ def mesh_parts(fac) -> list[tuple]:
                     + "; ".join(f"{f.line}: {f.rule}: {f.message}" for f in mf.findings[:3])))
         return out
     out.append(("mesh", True, f"{where}: preset {m.preset}, role {m.role}, node {m.node_id}"))
+    for w in m.warnings:
+        out.append(("mesh", True, f"warning: {mf.path}:{w.line}: {w.rule}: {w.message}", False))
+    out.append(("policies", True, "; ".join(n + (" (stranger)" if m.policies[n].stranger else "")
+                                            + (" (HTTP clients)" if m.policies[n].http else "") + f" [{m.policies[n].source}]"
+                                            for n in sorted(m.policies))
+                or "none defined: nothing crosses this node (trust, expose, limits and any role other than standalone "
+                   "need `policies: starter` or policies of your own)", False))
     if m.role == "standalone":
         out.append(("open ports", True, "none beyond loopback (role standalone)", False))
         return out
@@ -160,7 +170,7 @@ def mesh_parts(fac) -> list[tuple]:
                     + (("EXPIRED" + (": it cannot renew (the link needs a valid certificate); run `facilitator node invite` on the hub "
                                      "and `facilitator node join --token <token>` here" if m.role == "spoke" else ""))
                        if st["expired"] else f"{left / 3600:.1f} h left, renewed at half life (svid_ttl "
-                       f"{m.limit(m.level_of_domain(dom), 'svid_ttl')[0]})")))
+                       f"{m.limit(m.policy_of_domain(dom), 'svid_ttl')[0]})")))
     else:
         try:
             last = (json.loads(store.status_file.read_text()).get("errors") or [""])[-1]
@@ -223,7 +233,7 @@ def mesh_parts(fac) -> list[tuple]:
 
 def http_parts(fac) -> list[tuple]:
     """check's lines for the MCP endpoint over HTTP (slice N4): off unless facilitator.http.listen is set; what refuses
-    it (the preset solo, TLS, no approver); the level HTTP clients get; the clients and the audit chain."""
+    it (the preset solo, TLS, no approver); the policy HTTP clients get; the clients and the audit chain."""
     out = []
     try:
         fcfg = fac.participants()[1]
@@ -247,9 +257,9 @@ def http_parts(fac) -> list[tuple]:
     if cfg.insecure and not fcfg.http_errors:
         out.append(("http insecure", True, "warning: " + endpoint.INSECURE_WARNING, False))
     if cfg.configured or fac.clients.all():
-        lv = fac.mesh.http_level()
+        lv = fac.mesh.http_policy()
         ap = fac.mesh.limit(lv, "approval")[0]
-        out.append(("http level", True, f"level {lv} (mesh.yml trust {fac.mesh.http_domain}; public unless mapped private), "
+        out.append(("http policy", True, f"policy {lv} (mesh.yml trust {fac.mesh.http_domain}; else the policy marked http: true), "
                     f"approval {ap}", False))
         table = fac.clients.all()
         counts = {k: sum(1 for c in table.values() if c["status"] == k) for k in clients_mod.STATES}
@@ -295,17 +305,18 @@ def cmd_check(a) -> int:
     part("keys", True, f"OpenBao {st}" + ("; some keys are in the 0.1.0 fallback file (keys/FALLBACK)" if fb else ""))
     for p_ in mesh_parts(fac):
         part(*p_)
+    own = lambda src: src.startswith("mesh.yml") or src.endswith("(mesh.yml)")      # noqa: E731
     part("approval", True, "; ".join(f"{lv} {fac.mesh.limit(lv, 'approval')[0]}"
-                                     + ("" if fac.mesh.limit(lv, 'approval')[1].startswith("the default") else " (mesh.yml)")
-                                     for lv in ("local", "private", "public")) + " (what a person must approve before a message "
+                                     + (" (mesh.yml)" if own(fac.mesh.limit(lv, 'approval')[1]) else "")
+                                     for lv in sorted(fac.mesh.policies)) + " (what a person must approve before a message "
          "that crosses from another node, or from an HTTP client, is delivered)", needed=False)
     if fac.mesh.expose_approval:
         def eff(k):
-            lv = fac.mesh.expose[k]
             ov = fac.mesh.agent_approval(k)
-            return f"{k} {ov[0]} ({ov[1]})" if ov else f"{k} {fac.mesh.limit(lv, 'approval')[0]} (limits.{lv}.approval)"
-        part("agent approval", True, "; ".join(eff(k) for k, lv in fac.mesh.expose.items() if lv != "local")
-             + " (an agent's own approval in mesh.yml expose replaces its level's for what other nodes send it)", needed=False)
+            pols = ", ".join(f"{fac.mesh.limit(p, 'approval')[0]} (limits.{p}.approval)" for p in fac.mesh.expose[k])
+            return f"{k} {ov[0]} ({ov[1]})" if ov else f"{k} {pols}"
+        part("agent approval", True, "; ".join(eff(k) for k, lv in fac.mesh.expose.items() if lv)
+             + " (an agent's own approval in mesh.yml expose replaces its policies' for what other nodes send it)", needed=False)
     for p_ in http_parts(fac):
         part(*p_)
     try:
@@ -342,7 +353,7 @@ def cmd_check(a) -> int:
 def lint(a) -> int:
     """`check <paths>`: mesh.yml by NFR-11's contract: paths ('-' for standard input), findings as
     `path:line: rule: message` (or --format json), exit 0 clean, 1 findings, 2 usage. Names only, no secrets."""
-    out = []
+    out, warn = [], []
     for p in a.paths:
         if p == "-":
             text, name = sys.stdin.read(), "-"
@@ -354,27 +365,29 @@ def lint(a) -> int:
                 return 2
         m = mesh_mod.parse(text)
         out += [{"path": name, "line": f.line, "rule": f.rule, "message": f.message} for f in m.findings]
+        warn += [{"path": name, "line": f.line, "rule": f.rule, "message": f.message} for f in m.warnings]
     if a.format == "json" or a.json:
-        print(json.dumps(out, indent=2))
+        print(json.dumps(out + warn, indent=2))
     else:
-        for f in out:
+        for f in out + warn:
             print(f"{f['path']}:{f['line']}: {f['rule']}: {f['message']}")
-    return 1 if out else 0
+    return 1 if out else 0                      # warnings (deprecated keys) never fail the lint
 
 
 def cmd_explain(a) -> int:
-    """What level a SPIFFE ID or a handle gets here, and what it may see (read only)."""
+    """What policy a SPIFFE ID or a handle gets here, and what it may see (read only)."""
     fac = _fac(a)
     m = fac.mesh
     x = a.what
     out: dict = {"what": x}
     sid = mesh_mod.parse_id(x)
     if sid:
-        lv = m.level_of_domain(sid.domain)
-        out.update({"id": str(sid), "domain": sid.domain, "level": lv or "refused (not in trust)"})
+        lv = m.policy_of_domain(sid.domain)
+        out.update({"id": str(sid), "domain": sid.domain, "policy": lv or "refused (not in trust)"})
+        if lv is None and m.trust.get(sid.domain) is None and not m.policies:
+            out["policy"] = "refused (this node defines no policies: " + NO_POLICIES_HINT + ")"
         if lv:
-            out["reaches"] = sorted(h for h in set(fac.state.roster()) - {"facilitator"}
-                                    if mesh_mod.reach_ok(lv, m.exposure(h)))
+            out["reaches"] = sorted(h for h in set(fac.state.roster()) - {"facilitator"} if m.reaches(lv, h))
     else:
         if fac.net.active:
             got = fac.net.resolve(x)
@@ -385,21 +398,26 @@ def cmd_explain(a) -> int:
             out["what"] = x
         r = fac.remote().get(x)
         if r:
-            out.update({"handle": r["handle"], "node": r["node"], "level": r["level"], "exposure": r["exposure"],
+            out.update({"handle": r["handle"], "node": r["node"], "policy": r["level"], "exposure": r["exposure"],
                         "id": f"spiffe://{r['domain']}/node/{r['node']}/agent/{r['handle']}"})
         else:
-            out.update({"handle": x, "node": m.node_id, "exposure": m.exposure(x),
+            out.update({"handle": x, "node": m.node_id, "exposure": list(m.exposure(x)) or ["local only"],
                         "id": f"spiffe://{m.domain or m.home_domain}/node/{m.node_id}/agent/{x}"})
             ov = m.agent_approval(x)
             if ov:
-                out["agent approval"] = f"{ov[0]} ({ov[1]}): " + APPROVAL_TEXT[ov[0]] + "; replaces the level's for what other nodes send this agent"
-    if out.get("level") in mesh_mod.LEVELS:
-        mode, src = m.limit(out["level"], "approval")
+                out["agent approval"] = f"{ov[0]} ({ov[1]}): " + APPROVAL_TEXT[ov[0]] + "; replaces its policies' for what other nodes send this agent"
+    if out.get("policy") in m.policies:
+        mode, src = m.limit(out["policy"], "approval")
         out["approval"] = f"{mode} ({src}): " + APPROVAL_TEXT[mode]
-    for lv in ("local", "private", "public"):
+    out.setdefault("policies", {})
+    for lv in [mesh_mod.LOCAL] + sorted(m.policies):
+        P = m.policies.get(lv)
+        out["policies"][lv] = ("the built-in: this node's own agents" if lv == mesh_mod.LOCAL else
+                               ("stranger, " if P.stranger else "") + ("HTTP clients, " if P.http else "") + f"{P.source}")
         out.setdefault("limits", {})[lv] = {k: f"{v} ({src})" for k in mesh_mod.LIMIT_KEYS
                                             for v, src in [m.limit(lv, k, fac.s)]}
-    _emit(a, out, "\n".join(f"{k}: {v}" for k, v in out.items() if k != "limits") + "\nlimits:\n" + "\n".join(
+    _emit(a, out, "\n".join(f"{k}: {v}" for k, v in out.items() if k not in ("limits", "policies")) + "\npolicies:\n"
+          + "\n".join(f"  {lv}: {d}" for lv, d in out["policies"].items()) + "\nlimits:\n" + "\n".join(
         f"  {lv}: " + ", ".join(f"{k} {v}" for k, v in d.items()) for lv, d in out["limits"].items()))
     return 0
 
@@ -533,13 +551,13 @@ def cmd_node(a) -> int:
 
 def node_bundle(a) -> int:
     """A federated domain's trust bundle (its CA certificates), placed by a person: lock one admits its nodes on the
-    listener of the level mesh.yml maps the domain to, lock two checks that each one claims only that domain."""
+    listener of the policy mesh.yml maps the domain to, lock two checks that each one claims only that domain."""
     refuse_in_agent_job("facilitator node bundle")
     fac = _fac(a)
     if not a.target or not a.file:
         raise SettingsError("node bundle <domain> --file <PEM file with the domain's CA certificates>")
-    if fac.mesh.level_of_domain(a.target) is None:
-        raise FacilitatorError(f"node bundle: {a.target} is not in mesh.yml's trust; map it to a level first")
+    if fac.mesh.policy_of_domain(a.target) is None:
+        raise FacilitatorError(f"node bundle: {a.target} is not in mesh.yml's trust; map it to a policy first")
     pem = open(a.file).read()
     if not identity.pem_blocks(pem):
         raise FacilitatorError(f"node bundle: {a.file} holds no certificate")
@@ -613,14 +631,16 @@ def node_invite(a) -> int:
     fac = _fac(a)
     m = fac.mesh
     store = identity.Store(fac.state.home)
-    level = getattr(a, "level", None) or "private"
+    level = getattr(a, "policy", None) or m.member_policy()
     if m.role not in mesh_mod.ISSUING_ROLES:
         raise FacilitatorError(f"node invite: only a hub or a peer invites (this node's role is {m.role})")
-    if level == "public":
+    if level not in m.policies:
+        raise FacilitatorError(f"node invite --policy {level}: not a policy this node defines ({m.names()})")
+    if m.is_stranger(level):
         pj = (m.node.get("public") or {}).get("join")
         dom = m.public_domain
         if not dom or not pj:
-            raise FacilitatorError("node invite --level public: mesh.yml needs node.public.domain and node.public.join (preset open)")
+            raise FacilitatorError(f"node invite --policy {level}: mesh.yml needs node.public.domain and node.public.join (a stranger policy)")
         iss = identity.make_issuer(m, store, dom)
         ensure_cert = peers.ensure_own_cert
         try:
@@ -629,7 +649,7 @@ def node_invite(a) -> int:
             raise FacilitatorError(f"node invite: {e}") from None
         until = identity.open_window(store)
         _, port = mesh_mod.parse_addr(pj)
-        _, lport = mesh_mod.parse_addr(m.node["listen"]["public"])
+        _, lport = mesh_mod.parse_addr(m.node["listen"][level])
         bundle = iss.bundle()
         info = {"v": 1, "domain": dom, "join": f"{m.node['name']}:{port}", "name": m.node["name"], "node": m.node_id,
                 "slim": f"{m.node['name']}:{lport}", "bundle": bundle}
@@ -647,7 +667,7 @@ def node_invite(a) -> int:
     tok = identity.make_token(store, f"{m.node['name']}:{port}", m.node["name"], store.bundle(m.domain).read_text())
     print(tok)
     how = ("facilitator node peer --token <token>" if m.role == "peer" else "facilitator node join --token <token>")
-    print(f"facilitator: a {'pairing' if m.role == 'peer' else 'join'} token for {m.domain} (level {m.level_of_domain(m.domain)}), "
+    print(f"facilitator: a {'pairing' if m.role == 'peer' else 'join'} token for {m.domain} (policy {m.policy_of_domain(m.domain)}), "
           f"single use, valid 15 minutes; the join endpoint {m.node['name']}:{port} is open while it is live. On the other node: "
           + how, file=sys.stderr)
     return 0
@@ -673,7 +693,7 @@ def node_request(a) -> int:
     fac = _fac(a)
     src = a.file or a.target
     if not src:
-        raise SettingsError("node request <info file>  (the output of `node invite --level public` on the issuing node; - for stdin)")
+        raise SettingsError("node request <info file>  (the output of `node invite --policy <stranger policy>` on the issuing node; - for stdin)")
     info = json.loads(sys.stdin.read() if src == "-" else open(src).read())
     try:
         r = peers.request_public(fac, info)
@@ -738,7 +758,7 @@ def node_approve(a) -> int:
             print("facilitator: not approved")
             return 1
     dom = m.public_domain
-    ttl = m.svid_seconds("public")
+    ttl = m.svid_seconds(m.stranger_policy())
     got = identity.make_issuer(m, store, dom).sign(row["csr"], row["node"], f"{row['node']}.{dom}", ttl)
     identity.update_request(store, rid, status="approved", cert=got["cert"], approved_by=by, approved_at=identity.now_utc())
     r.setdefault("nodes", {})[row["node"]] = {"serial": got["serial"], "joined": identity.now_utc(), "revoked": False,
@@ -801,14 +821,14 @@ def node_join(a) -> int:
     if fac.mesh.role == "hub":
         raise FacilitatorError("node join: this node is a hub")
     r = peers.join(fac, a.target, tok)
-    _emit(a, r, f"facilitator: joined {r['domain']} (level {r['level']}) as {r['id']}; hub {r['hub']['node']} at "
+    _emit(a, r, f"facilitator: joined {r['domain']} (the hub's policy {r['level']}) as {r['id']}; hub {r['hub']['node']} at "
                 f"{r['hub']['slim']}; mesh.yml written ({r['mesh_file']}). Next: facilitator infra up (or restart the "
                 "container): the SLIM node links to the hub and the peers part says hello")
     return 0
 
 
 def node_revoke(a) -> int:
-    """Cuts a node off (proposal 12.2): its certificate is not renewed and expires within the level's svid_ttl (public: 1 h),
+    """Cuts a node off (proposal 12.2): its certificate is not renewed and expires within the policy's svid_ttl (strangers: 1 h),
     lock two refuses it from now on, its card is dropped, and the mesh's SLIM app secret rotates (ruling H4): the nodes that
     remain are handed the new one, so the revoked node's link, which a certificate alone would keep until it expires, can
     no longer form. What it already holds is not recalled."""
@@ -837,7 +857,7 @@ def node_revoke(a) -> int:
     (store.root / "revoked.json").write_text(json.dumps(sorted(rv)))
     fac.net.revoke_card(a.target)
     note = ""
-    level = m.level_of_domain((n or {}).get("domain") or m.domain) or "private"
+    level = m.policy_of_domain((n or {}).get("domain") or m.domain) or m.member_policy()
     try:
         iss = identity.make_issuer(m, store, (n or {}).get("domain") or m.domain)
         if n and n.get("serial"):
@@ -849,7 +869,7 @@ def node_revoke(a) -> int:
                   if x != a.target and x not in rv)
     rot = identity.begin_rotation(store, None, None, None, m.node_id, owed, f"{a.target} revoked")
     try:
-        fac.audit.append("node-revoked", a.target, _by(fac, a), f"level {level}")
+        fac.audit.append("node-revoked", a.target, _by(fac, a), f"policy {level}")
         fac.audit.append("secret-rotated", m.node_id, _by(fac, a), f"rotation {rot['rid']}, owed to {', '.join(owed) or 'nobody'}")
     except Exception:                       # noqa: BLE001
         pass
@@ -1037,7 +1057,7 @@ def cmd_http(a) -> int:
         for r in rows:
             r["held"] = pend.get(r["client"], 0)
         _emit(a, rows, "\n".join(
-            f"facilitator: {r['client']:<20} {r['status']:<9} level {fac.mesh.http_level()}, "
+            f"facilitator: {r['client']:<20} {r['status']:<9} policy {fac.mesh.http_policy()}, "
             + (f"OAuth, subject {r['subject']} of {r['issuer']}, " if r["auth"] == "oauth" else "") + f"created {r['created']}"
             + (f", approved {r['approved_at']} by {r['approved_by']}" if r["approved_at"] else "")
             + (f", {r['held']} message(s) wait for approval" if r["held"] else "") for r in rows) or "facilitator: no HTTP clients yet "
@@ -1063,7 +1083,7 @@ def cmd_http(a) -> int:
         print(r["token"])
         cfg = fac.participants()[1].http
         url = (cfg.url.rstrip("/") if cfg.url else f"{'https' if cfg.tls_cert else 'http'}://{cfg.listen or '<http.listen>'}") + "/mcp"
-        print(f"facilitator: the token of the HTTP client {r['client']} (shown once; only its hash is kept): level {r['level']}, "
+        print(f"facilitator: the token of the HTTP client {r['client']} (shown once; only its hash is kept): policy {r['level']}, "
               f"approval {r['approval']}, {r['id']}. Claude Code: claude mcp add --transport http {r['client']} {url} --header "
               f"\"Authorization: Bearer <token>\"; Copilot CLI: copilot mcp add --transport http ... with the same header "
               f"(NOTES, 'MCP over HTTP'). {'Its first message waits for facilitator http approve ' + r['client'] + '.' if r['approval'] == 'first-contact' else ''}",
@@ -1350,7 +1370,7 @@ def main(argv: list[str] | None = None) -> int:
                                     "files (path:line: rule: message; '-' reads standard input)")
     c.add_argument("paths", nargs="*")
     c.add_argument("--format", choices=["text", "json"], default="text")
-    c = command("explain", cmd_explain, "the level a SPIFFE ID or a handle gets here, and the limits of each level")
+    c = command("explain", cmd_explain, "the policy a SPIFFE ID or a handle gets here, and the limits of each policy")
     c.add_argument("what")
     c = command("setup", cmd_setup, "the state folder and the facilitator's key (idempotent, never fatal)", False)
     c.add_argument("--rotate-tokens", action="store_true", help="make every participant's token again")
@@ -1373,8 +1393,8 @@ def main(argv: list[str] | None = None) -> int:
                                   "(status | export-root --out <file> | migrate)")
     c.add_argument("action", choices=["run", "peers", "invite", "join", "revoke", "approve", "status", "restore-roster",
                                       "bundle", "renew", "peer", "request", "collect", "requests", "deny", "secret", "issuer"])
-    c.add_argument("--level", choices=["private", "public"], help="invite: a join or pairing token (private), or a request window for "
-                                                                  "the public domain (public)")
+    c.add_argument("--policy", help="invite: a policy of this node's mesh.yml: a join or pairing token (a member policy, the default: "
+                                    "that of this node's own domain), or a request window for the stranger policy's domain")
     c.add_argument("--as", dest="as_", help="approve, deny: the person acting (a human of facilitator.yml)")
     c.add_argument("target", nargs="?", help="join: the hub's join address (default: the token's); revoke: the node; "
                                              "bundle: the trust domain")

@@ -1,6 +1,7 @@
 # bundles/facilitator/k8s/overlays/ssh-agent/mesh.yml plus one exposed agent; the test replaces __FINGERPRINT__ with the SHA256
 # fingerprint of the CA key it generates, in a copy of this folder (never here).
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

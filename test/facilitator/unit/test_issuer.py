@@ -19,6 +19,7 @@ import time  # noqa: E402
 from facilitator import cabuild, cli, identity, mesh as mesh_mod  # noqa: E402
 
 HUB = """preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

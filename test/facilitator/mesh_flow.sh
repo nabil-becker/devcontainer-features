@@ -130,6 +130,7 @@ leaf stranger-ca stranger spiffe://corp.test/node/spoke-x stranger.corp.test    
 for n in hub spoke-a spoke-b; do mkdir -p "$tmp/$n"; done
 cat >"$tmp/hub/mesh.yml" <<'EOF'
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1
@@ -159,6 +160,7 @@ printf 'participants:\n  - name: triage\n    cli: claude\n    kind: resident\n  
 printf 'facilitator:\n  humans: []\n' >"$tmp/hub/facilitator.yml"
 cat >"$tmp/spoke-a/mesh.yml" <<'EOF'
 preset: team
+policies: starter
 role: spoke
 node:
   id: spoke-a
@@ -192,6 +194,7 @@ EOF
 printf 'facilitator:\n  humans: [pa]\n' >"$tmp/spoke-a/facilitator.yml"
 cat >"$tmp/spoke-b/mesh.yml" <<'EOF'
 preset: team
+policies: starter
 role: spoke
 node:
   id: spoke-b
@@ -243,7 +246,7 @@ if wait_for 90 sh -c "docker exec $p-hub facilitator infra status | grep -q 'pee
 else no "the hub after its restart"; docker logs "$p-hub" 2>&1 | tail -20; fi
 ports="$(fx hub check | grep 'open ports' || true)"
 case "$ports" in *"0.0.0.0:46358"*) ok "check on the hub shows its open ports: ${ports#*ready}" ;; *) no "check's open ports on the hub: $ports" ;; esac
-if docker exec "$p-hub" sh -c 'cat /var/lib/devcontainer-features/facilitator/mesh/certs/level-private.pem' | grep -c BEGIN | grep -qx 3; then
+if docker exec "$p-hub" sh -c 'cat /var/lib/devcontainer-features/facilitator/mesh/certs/policy-private.pem' | grep -c BEGIN | grep -qx 3; then
   ok "the private listener's bundle holds corp.test (intermediate and root) and partner.test, nothing else"
 else no "the private listener's bundle"; fi
 

@@ -6,6 +6,49 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.4] - 2026-11-30
+
+**A node's trust comes from named policies in its own `mesh.yml`.** Rebuild the container (a hub: its image) to take it. A `mesh.yml`
+with no `policies:` block quietly means the starter (`private` and `public`); an existing `expose` entry that named `public` now means
+exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approval) is unpublished; consumers adopting 0.9.4 take both.
+
+### Added
+
+- **Policies.** `policies:` in `mesh.yml` defines the node's named policies: each a group of settings (`hops`, `budget`, `rate`,
+  `copy`, `approval`, `approval_ttl`, `svid_ttl`, `max_packet`, `http_receive_wait`), with its own SLIM listener (`node.listen`)
+  and CA bundle (the domains `trust` maps to it). Policies are not ordered and have no rank. `local` is built in and means no
+  policy: the node's own agents. `trust`, `expose`, `limits` and `node.listen` name policies; a name the node does not define is
+  refused by `check` with its line. Lock one (a listener and CA bundle per policy) and lock two (the SPIFFE ID against `trust` and
+  `expose`) work for any policy. Only the node's own `mesh.yml` defines policies: a message from a sender at a policy the receiver
+  does not define is refused with the policies it has.
+- **One place for a policy's rules.** `limits:` is folded into `policies:`: a policy's approval and limits live only in its
+  `policies:` entry, and the built-in `local` takes its settings in `policies.local` (settings only, no marks). A top-level `limits:`
+  block (and `limits.local`) **still loads in 0.9.4**, merged over the matching policy, and `check` warns `limits.<name> is
+  deprecated: move it into policies.<name>` with the line; **a later version drops it**. `explain` shows the source of each value.
+- **Many-to-many exposure.** `expose: {handle: policy | [policy, ...]}` (or `{ policies: [...], approval }`): an agent is exposed
+  through one or more policies and a policy holds many agents. An agent is reachable through a policy only if exposed there.
+- **A starter.** `policies: starter` (or `include: starter` beside policies of your own, or no `policies:` block) gives `private`
+  and `public`, shipped as data (`facilitator/starters.py`), optional and subject to change. A policy of the same name replaces a
+  starter one.
+- Two marks: `stranger: true` (a policy of nodes you do not run) and `http: true` (the policy HTTP clients get).
+- `facilitator check` lists the policies; `facilitator explain` prints each policy's marks, approval and limits;
+  `node invite --policy <name>` takes any policy of the node.
+
+### Changed
+
+- **Reach is membership, not order.** Before, an agent exposed `public` was also reachable by `private` callers (wider covered
+  narrower). Now list every policy: `expose: jester: [private, public]`. An agent with no entry is exposed through no policy.
+- An empty `policies:` block is a node with no policies: `check` says what is missing and the node runs standalone. No `mesh.yml`
+  at all behaves as before.
+- `node join` and the pairing map the new domain to the node's own member policy (or stranger policy). `node join` refuses a
+  `mesh.yml` that exists with no `policies:` block, saying so; it never edits your policies (a new file gets none written).
+- A card lists only what is exposed through the receiver's policy; each entry's `exposure` is now the sender's list of policy names,
+  for information (the receiver does not check it). The persisted `level` key of a card and the join replies keep their name.
+- A policy that sets nothing gets the most restrictive defaults (`copy: addressed`, `approval: first-contact`, 2 hops, 1 h
+  certificates), never another policy's values. A conversation that crossed several policies gets the tightest limits of them.
+- The join endpoints are called `token` and `request` in the status file (`join_open_kinds`); per-policy CA bundle files are
+  `policy-<name>.pem` (were `level-<name>.pem`).
+
 ## [0.9.3] - 2026-11-30
 
 0.9.2 is the number already released; this is the next. Consumers adopt nothing unless they use the map form: a `mesh.yml`

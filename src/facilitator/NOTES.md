@@ -1,14 +1,16 @@
 ## Trust: how it is done and kept
 
-- **Levels.** `local` (this machine), `private` (your intranet domains) and `public` (named nodes you do not run): policy
-  profiles in `mesh.yml`; a trust domain maps to one level, a domain not listed is refused, not public. The preset
-  (`solo`, `team`, `open`) is the ceiling.
+- **Policies.** A node has the named policies its own `mesh.yml` defines (`policies:`), unordered, each with its own SLIM listener,
+  CA bundle, approval and limits; a trust domain maps to one policy, a domain not listed is refused; an agent is exposed through
+  one or more policies. `local` is built in and means no policy: the node's own agents. `policies: starter` includes a ready-made
+  set (`private`, `public`), which is data and may change; nothing in the code depends on those names
+  ([Policies](#policies)).
 - **Getting in, per level.** local: itself. private: a single-use join token (15 min) from a hub, or a pairing token between
   peers; the token carries the hash of the issuer's CA bundle (no trust on first use). public: the requester's key plus a
   person's `node approve` (signed audit entry); nothing is issued before that.
 - **Two locks on every message.** Lock one: each level has its own SLIM listener whose client CA holds only that level's
   domains. Lock two: the application checks the SPIFFE ID of every signed message against `mesh.yml` (the ID's domain is the
-  domain whose CA signed it, the domain is trusted at a level within the preset, the node is not revoked), and takes a
+  domain whose CA signed it, the domain is trusted at a level this node defines, the node is not revoked), and takes a
   packet's identity from its signer's key in an admitted card.
 - **Who issues.** A hub issues its domain's certificates itself by default (the **built-in CA**: nothing to unseal), or from
   an OpenBao PKI or an ssh-agent when `mesh.yml` names one; the tiers and what each protects are in
@@ -20,8 +22,8 @@
   SLIM secret rotates to the nodes that remain. What it already holds is not recalled.
 - **Who restricts what.** The receiving node enforces everything from its own `mesh.yml` (a peer's claim about its level,
   limits or exposure is never believed); the sender applies the same rules as a courtesy. `expose` says how far an agent may
-  be reached; `limits` per level bound hops, budget, rate, size, copy and approval. **Each node restricts the other**: what a
-  node asks a person to approve (`limits.<level>.approval`: nothing, each new sender, each message, or each new conversation) is
+  be reached; `limits` per policy bound hops, budget, rate, size, copy and approval. **Each node restricts the other**: what a
+  node asks a person to approve (`limits.<policy>.approval`: nothing, each new sender, each message, or each new conversation) is
   its own `mesh.yml`'s, applied on arrival, before anything is handed to its agent; a node that asks for nothing is not
   bound by the other's wish, and a sender's claim that "a person approved it" over there counts for nothing here
   ([Approval of what crosses between nodes](#approval-of-what-crosses-between-nodes-gate-a)).
@@ -253,12 +255,13 @@ for CLIs is slice N4)
 ### mesh.yml
 
 One file per node, `.devcontainer/mesh.yml` (or `FACILITATOR_MESH_FILE`; in the image `/etc/facilitator/mesh.yml`).
-No file is `preset: solo`, `role: standalone`. Sections: `preset`, `role`, `node`, `trust`, `expose`, `limits`
+No file is `preset: solo`, `role: standalone`, with no policies (nothing crosses it); a file with no `policies:` block has the starter. Sections: `preset`, `role`, `node`, `policies`, `trust`, `expose`, `limits`
 (the slice's brief put `role` and `node` here, where the proposal had them in `facilitator.yml`).
 
 ```yaml
 preset: team                     # solo (only this machine) | team (plus your intranet domains) | open (plus public, N5a)
 role: spoke                      # standalone | spoke | hub | peer (no hub, slice N5a)
+policies: starter                # the policies this node has: a starter, or your own (see Policies)
 node:
   id: laptop-nb                  # default: the host name; node join writes it
   hub: hub.corp.example:46358    # these four are written by `facilitator node join`
@@ -269,12 +272,9 @@ node:
     peering: false               # the Directory beyond loopback; see "The Directory" below
 trust:                           # SPIFFE trust domain -> level; a domain not listed is refused
   corp.example: private
-expose:                          # handle or full SPIFFE ID -> the widest level it may be reached from
-  "*": local                     # the default: an agent opts outward, never inward
-  triage: private                # or { level: private, approval: none }: this agent's own approval (see Approval)
-limits:                          # per level: hops, budget, rate, copy, svid_ttl, max_packet
-  private:
-    hops: 4
+expose:                          # handle or full SPIFFE ID -> the policy (or policies) it is exposed through
+  "*": local                     # the default: no policy, the node's own agents only (an agent opts outward, never inward)
+  triage: private                # or { policies: private, approval: none }: this agent's own approval (see Approval)
 ```
 
 A hub's `node` adds `name` (the DNS name in its certificate, which its spokes dial as `server_name`), `listen`
@@ -282,17 +282,108 @@ A hub's `node` adds `name` (the DNS name in its certificate, which its spokes di
 (`domain`, `openbao`, `mount`, `role`, `kv`, `approle`: the file with `role_id=` and `secret_id=` lines);
 [`bundles/facilitator/hub/mesh.yml`](../../bundles/facilitator/hub/mesh.yml) is a whole one.
 
-- **The reach rule:** a caller whose domain is at level L sees and messages an agent exposed E only when E is at
-  least as wide as L (local < private). A spoke's card lists only the participants exposed at least as wide as its
-  domain's level, so a local-only agent never leaves its node: no other node lists it, and `@` it answers as an
-  unknown handle.
-- **Limits** in this order (ruling AD): the level's default, then the Feature options `hopLimit`, `messageBudget`
-  and `rateLimit` (for local and private), then `mesh.yml` `limits`. `facilitator explain <handle or SPIFFE ID>`
-  prints each effective value and where it came from. A message gets the limits of its **origin level**, the widest
-  level of the writers of its lineage.
+- **The reach rule:** a caller whose domain `trust` maps to policy P sees and messages an agent only when the agent is exposed through
+  P (membership, no order). A spoke's card lists only the participants exposed through its domain's policy, so a local-only agent
+  never leaves its node: no other node lists it, and `@` it answers as an unknown handle.
+- **Limits** in this order (ruling AD): the generic most-restrictive default, then the Feature options `hopLimit`,
+  `messageBudget` and `rateLimit` (for a policy that does not set that key itself), then the policy's own definition in
+  `policies:` (the only place a policy's rules live; `policies.local` for the built-in; a deprecated top-level `limits:` is read
+  last, over it, and `check` warns). `facilitator explain <handle or SPIFFE ID>` prints each effective value and where it came from
+  (`policy private (mesh.yml)`, `policies.local (mesh.yml)`, `the generic default`, `HOP_LIMIT option`, or the deprecated
+  `mesh.yml limits.<policy>.<key>`). A message gets the limits of its **origin policies**, those of the writers
+  of its lineage (the tightest of each, when more than one).
 - `facilitator check mesh.yml` (or `-`) lints the file by NFR-11's contract: `path:line: rule: message`,
   `--format json`, exit 0, 1 or 2. **A file with findings never opens anything**: the node runs standalone and
   `check` says why (fail narrow).
+
+### Policies
+
+A node defines its own named **policies** in `mesh.yml`. A policy is a group of settings: its approval and limits, its SLIM listener
+(`node.listen.<policy>`), its CA bundle (the domains `trust` maps to it) and the agents exposed through it. Policies are **not
+ordered** (0.9.4; they replace the earlier trust levels and their ranks). `local` is the one built-in and means no policy: this
+node's own agents, which nothing from another node reaches. Only the node's own `mesh.yml` defines policies: a hub does not push
+policies to a spoke, and what a policy *is* (its name, its settings, its domains) is private to the node that wrote it.
+
+```yaml
+policies:
+  include: starter               # optional: start from the shipped set (private, public) ...
+  partner:                       # ... add a policy of your own, or replace a starter one by writing its name again
+    approval: every-message      # the policy's settings (hops, budget, rate, copy, approval, approval_ttl, svid_ttl,
+    copy: member                 #   max_packet, http_receive_wait): all of a policy's rules live here
+    hops: 3
+trust:
+  partner.example: partner       # the CA bundle(s) of the domains mapped to a policy are that policy's lock-one bundle
+expose:                          # many-to-many: an agent through one or more policies, a policy holds many agents
+  "*": []                        # the default: no policy, the node's own `local` only
+  triage: [private, partner]     # a list, or a single name
+  scribe: partner
+  build: { policies: [private], approval: none }   # an agent's own approval, with its policies
+node:
+  listen:
+    partner: 0.0.0.0:46360       # a policy's SLIM listener (a hub or a peer): one per policy, with that policy's CA bundle only
+```
+
+**The reach rule is membership.** A caller whose certificate's domain `trust` maps to policy P sees and messages an agent only when the
+agent is exposed through P. A caller at `local` (this node's own participants) reaches all; a domain not in `trust`, or a policy this
+node does not define, reaches nothing. There is no "wider" or "narrower": an agent exposed `public` is **not** reachable through
+`private` unless it is also exposed there (`expose: jester: [private, public]`).
+
+A policy has a **name** (lower-case letters, digits and `-`, starting with a letter; not `local`) and its settings. Two marks say what
+the code still needs to know about a policy, and nothing else governs whether it can be used (no ceilings, no floors, no ranks):
+
+- `stranger: true`: the policy of nodes you do not run. Its domain is `node.public.domain` (certificates issued by a person's approval),
+  its copy is `addressed` only, the Directory does not peer beside it, and the card shown through it lists only what is exposed to it.
+  An agent's own approval may not be `none` for a stranger policy.
+- `http: true`: the policy the node's HTTP clients get unless `trust` maps `http.<home domain>` elsewhere (at most one). Without either,
+  HTTP clients are refused.
+
+`facilitator check` lints all of it with a line number: a name not defined (in `trust`, `expose`, the deprecated `limits`, `node.listen`), a second
+`http` policy, an unknown key. A `mesh.yml` with **no `policies:` block** quietly means `policies: starter`; an **empty** `policies:`
+block, with a role, `trust`, `expose` or `limits`, is a node with no policies: `check` says "this node defines no policies. Add
+`policies: starter` ... or define your own", and the node runs standalone (fail narrow). A node with no `mesh.yml` is as before.
+
+**The starter** (`policies: starter`, or `include: starter` beside policies of your own) is data in `facilitator/starters.py`, shipped
+for quick starts and subject to change between versions; write the policies out in your own `policies:` to keep them fixed:
+
+| policy | marks | copy | approval | hops/budget/rate | svid_ttl | max_packet |
+|---|---|---|---|---|---|---|
+| `private` | | member | none | the Feature options | 24h | 256KiB |
+| `public` | stranger, http | addressed | first-contact (30d) | 2 / 10 / 3 | 1h | 16KiB |
+
+`local` has built-in settings (copy `full`, no approval, 24 h certificates, 1 MiB packets, the Feature options for hops, budget and
+rate). Its settings, if you want to change them, go in `policies.local` (settings only, no marks: `policies: {local: {hops: 8}}`); it
+is the smallest shape that keeps one place for settings (the `policies:` block) without making `local` a policy you define.
+
+**`limits:` is deprecated (0.9.4).** A policy's rules live only in its `policies:` entry. A top-level `limits:` block (and
+`limits.local`) still loads for 0.9.4, merged over the matching policy, and `check` warns `limits.<name> is deprecated: move it into
+policies.<name>` with the line; a later version drops it. Where this document (or an older one) says `limits.<policy>.<key>`, write
+`policies.<policy>.<key>`.
+
+**Replacing a starter policy.** `include: starter` then a policy of the same name replaces it whole (not merged: what the new
+definition omits gets the generic most-restrictive default: copy `addressed`, approval `first-contact`, 2 hops, 1 h certificates).
+To drop one, write your own `policies:` without the include. Policies of one purpose can sit side by side with different settings
+and domains ("workstation", "intranet", "vpn"); nothing says one is above another.
+
+**Limits of a conversation that crossed several policies.** The limits of a message's origin are those of the policies of the writers
+of its lineage; with more than one policy there is no widest, so the tightest of each of hops, budget and rate applies.
+
+**What a card shows.** A node's card for a receiver lists only the agents exposed through the policy the receiver's domain has *here*;
+each entry carries the sender's own list of policy names, for information only: the receiver cannot read another node's policy names
+and does not check them. The reach rule is applied by the node that owns the agent, on the policy its own `trust` gives the sender.
+A message from a sender whose policy this node does not define is refused with the policies it has.
+
+**The top-level `preset:`** (`solo`, `team`, `open`) is unchanged but does not touch policies: it still refuses a role other than
+standalone under `solo`, HTTP under `solo` and `http.insecure` under `open`.
+
+**Joining.** `node join` and the pairing write the new domain into `trust` under the node's own **member policy** (the policy of its
+own domain, else the first policy that is not a stranger policy) and a request to join a stranger policy maps its domain to the
+**stranger policy**. `node join` refuses a `mesh.yml` that exists with no `policies:` block ("add `policies: starter` or your own
+yourself, then join again"): it never edits your policies. `node invite --policy <name>` names one of the node's own policies (a
+stranger policy opens the request window; any other issues a token; the default is the member policy).
+
+*Chosen by default, open to review:* policies are unordered and many-to-many; `local` is the built-in; a hub does not push policies;
+the `stranger` and `http` marks as above; a policy's own settings sit above the Feature options. See
+ADR 0093.
 
 ### Identity, and the two locks
 
@@ -452,7 +543,7 @@ Two nodes may each have an agent with the same handle; both cards are admitted a
 `check` lists what is open beyond loopback ("open ports"). A standalone node and a spoke open nothing (a spoke dials
 out). A hub opens its SLIM listeners (`node.listen`, mutual TLS), the join endpoint only while a join token is live,
 and, with `directory.peering`, its Directory's libp2p and OCI ports. The Directory's API (8888) and gateway (8889)
-never leave loopback. Nothing opens without a `mesh.yml` whose preset allows a level above local.
+never leave loopback. Nothing opens without a `mesh.yml` whose levels include one above the node's own.
 
 ### The Directory, and mDNS
 
@@ -622,7 +713,7 @@ Settings, all in `mesh.yml` (a setting here is in the NOTES by the standard; `fa
 | --- | --- |
 | `role: peer` | No hub. The node is the issuer of its own domain (`node.domain`, mapped `private` in `trust`) with a CA it keeps (`mesh/ca/<domain>/`, key mode 600, name-constrained to the domain's SPIFFE URIs); `node.name` is the DNS name in its certificate. |
 | `node.peers` | node id to `host:port` of that peer's SLIM listener, or `incoming` (the peer dials this node). `node peer` and the pairing write it. A pair has one link: the node that paired from the other's token dials. |
-| `preset: open` | The ceiling is `public`: `trust` may map named domains `public`, `expose: public` means reachable from them. `team` and `solo` refuse it (HTTP clients of this node stay as in 0.5.0). |
+| `preset: open` | The node may be reached by strangers: `http.insecure` is refused under it. It does not limit which policies `trust` and `expose` may name (0.9.4: policies are the node's own). |
 | `node.public.domain`, `node.public.join` | A hub or peer that issues a **public domain**: its own CA for it, certificates of `limits.public.svid_ttl` (1 h), issued only after a person approves. `join` is the **separate** public join endpoint (join requests, no token; refused if equal to `node.join`). Needs a `public` entry in `node.listen`. |
 | `node.listen.public` | The separate public SLIM listener: its CA bundle holds the public domains only, and it presents a certificate of the public domain (SP1). |
 | `limits.public.copy` | Only `addressed` (the default); `full` and `member` are refused at public. |
@@ -648,7 +739,7 @@ until they revoke it too. A third peer pairs with either; for three nodes with n
 ```
  public node P                                                  issuer I  (node.public, preset open)
    node request <info>  ---- a key (signed request), TLS to the public join endpoint, checked against the bundle in <info> ---->  waits
-   (info: `node invite --level public` on I, handed over by a channel of the person's own: its CA bundle is what P trusts)
+   (info: `node invite --policy public` on I, handed over by a channel of the person's own: its CA bundle is what P trusts)
                                                                a person: node requests ; node approve <id>  (signed audit entry)
    node collect  <---- certificate (1 h), bundle, mesh secret, I's card (public agents only) ----
    P is a spoke of the public domain: mesh.yml role spoke, trust {open.example: public}, preset open
@@ -677,7 +768,7 @@ until they revoke it too. A third peer pairs with either; for three nodes with n
 
 The Operator's ruling of 2026-11-25 ("both, layered") has two gates. Gate A, here: the receiving node **holds a message that
 arrives from another node until a person approves it**, configurable per trust level. (Gate B, a person on the sending side,
-is a separate slice.) The setting is `limits.<level>.approval` in the **receiving** node's `mesh.yml`, for the level the
+is a separate slice.) The setting is `limits.<policy>.approval` in the **receiving** node's `mesh.yml`, for the level the
 sender's card puts it at (private or public), and for HTTP clients at the level they are mapped to:
 
 | Value | A person approves | Default at |
@@ -699,9 +790,9 @@ limits:
     approval: every-message
 ```
 
-**One agent, its own approval (0.9.3).** In `expose`, an agent's entry is a level (`support: private`, as before) or a map
-`{level, approval}`, with `approval` one of the four values above. The receiving node applies it to what other nodes send
-**that agent**; every other agent keeps its level's setting, and so do held messages, `mail`, the notices, `approve` and `deny`.
+**One agent, its own approval (0.9.3).** In `expose`, an agent's entry is a policy or a list of policies (`support: private`), or a map
+`{policies, approval}`, with `approval` one of the four values above. The receiving node applies it to what other nodes send
+**that agent**; every other agent keeps its policy's setting, and so do held messages, `mail`, the notices, `approve` and `deny`.
 
 ```yaml
 limits:
@@ -720,7 +811,7 @@ expose:
   (`approval_gate`), whatever agent it addresses. A message with two local recipients is held for the one whose approval
   asks and delivered to the one whose approval does not.
 - **Seen.** `facilitator check` lists each exposed agent's effective approval and its source (`support none (mesh.yml
-  expose.support)`, or `limits.<level>.approval` when it sets none), `facilitator explain <handle>` the same for one.
+  expose.support)`, or `limits.<policy>.approval` when it sets none), `facilitator explain <handle>` the same for one.
 - **Audit.** A message an override lets through where the level would have held it is an audit entry `message-no-approval`
   (the message, the agent, the entry that set it, the level's mode that would have applied); `facilitator verify` prints
   `no approval: agent override, <handle>` under it, so the record says why it was not held. Only the entries the node saw
@@ -1258,7 +1349,7 @@ mistake, not an attacker.
 | --- | --- | --- |
 | `facilitator:version` | `facilitator version` | What is installed. |
 | `facilitator:check` | `facilitator check [mesh.yml... \| -] [--format json]` | One line per part, each port's owner when it is taken, each participant registered and last seen, and the mesh: the file, the certificate, what is open beyond loopback, the hub, TLS refusals and lock two's refusals; no secret printed; exit 1 when not ready. With paths: lints mesh files (NFR-11). |
-| `facilitator:explain` | `facilitator explain <handle or SPIFFE ID>` | The level it gets here, what it reaches, each level's effective limits and where each came from. Read only. |
+| `facilitator:explain` | `facilitator explain <handle or SPIFFE ID>` | The policy it gets here, what it reaches, each policy's effective limits and where each came from. Read only. |
 | `facilitator:node-invite` | `facilitator node invite` | On a hub: a join token (single use, 15 minutes). Refused inside an agent's job. |
 | `facilitator:node-join` | `facilitator node join --token <token or file> [<join address>]` | On a spoke: its certificate from the hub's issuer; the hub into `mesh.yml`. |
 | `facilitator:node-revoke` | `facilitator node revoke <node> [--yes]` | On a hub: no renewal, refused by lock two. Asks to confirm; refused inside an agent's job. |
@@ -1424,7 +1515,7 @@ knows (a spoke whose certificate expired), the audit event `node-rejoined` (a 0.
 roster's `fp`, `rejoined`, `rejoins` and `rejoin_key`, `check`'s hint and its `svid_ttl`. The default lifetime stays 24 h. The bundle is
 0.9.2 (unreleased: until `release-bundle` runs and `digests.txt` pins it, the Feature builds it from its own source).
 
-**From 0.8.0 to 0.9.0:** rebuild the container. Nothing changes unless `mesh.yml` sets `limits.<level>.approval` to the new
+**From 0.8.0 to 0.9.0:** rebuild the container. Nothing changes unless `mesh.yml` sets `limits.<policy>.approval` to the new
 `every-message` or `per-conversation` (a node that does not is exactly 0.8.0's). New: those two values, `mail` and the turn hook
 line for held messages, `facilitator approve` and `deny` and the person's MCP tool `deny`, the audit events `message-approved` and
 `message-denied`, `check`'s approval row. A 0.8.0 node that meets a 0.9.0 node's `approved` or `denied` notice reads it as it

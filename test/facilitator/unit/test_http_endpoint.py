@@ -37,6 +37,7 @@ warnings.simplefilter("ignore")
 from facilitator import endpoint  # noqa: E402
 
 MESH = """preset: team
+policies: starter
 expose:
   jester: public
   "*": local
@@ -267,7 +268,7 @@ def test_revoke_closes_at_once_and_public_limits_are_refused():
 def test_the_endpoint_refuses_to_start_when_it_may_not():
     e = helpers.Env(facilitator_yml="facilitator:\n  humans: [you]\n  http:\n    listen: 127.0.0.1:18999\n")
     try:
-        (e.root / ".devcontainer" / "mesh.yml").write_text("preset: solo\n")
+        (e.root / ".devcontainer" / "mesh.yml").write_text("preset: solo\npolicies: starter\n")
         fac = e.fac()
         try:
             endpoint.Daemon(fac)
