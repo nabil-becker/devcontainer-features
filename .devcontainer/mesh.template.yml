@@ -5,6 +5,7 @@
 preset: team
 role: spoke
 node:
+  id: nabil-becker-devcontainer-features   # this devhost's name on the mesh (the Operator, 2026-11-30)
   directory:
     peering: false
 trust:
