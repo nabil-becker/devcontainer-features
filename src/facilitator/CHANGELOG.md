@@ -33,6 +33,8 @@ image). Nothing to change; the default lifetime is unchanged.
 ### Added
 
 - The audit event `node-rejoined`.
+- `bundleVersion` defaults to `0.9.2`: the Feature installs the published node bundle `facilitator-bundle-v0.9.2`
+  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 ## [0.9.0] - 2026-11-25
 
