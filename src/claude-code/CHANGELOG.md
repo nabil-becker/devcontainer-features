@@ -8,7 +8,9 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
-## [1.15.0] - 2026-11-30
+## [1.15.1] - 2026-11-30
+
+This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).
 
 ### Added
 
@@ -21,6 +23,11 @@ Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scr
   (`AGENT_FACILITATOR_LOOP=1`) a fresh background start gets the first message "go: call the facilitator
   receive tool now ...", so it begins the loop by itself; a wake stays bare (a woken conversation continues
   where it was; one that was waiting in `receive` needs a message from a person to start the loop again).
+- **Start order:** `claude-code-post-start` runs `agents up --post-start --await-facilitator`: a resident
+  whose facilitator token is older than the container start (the facilitator's post-start has not run yet) is
+  held back and started by a short-lived background watcher once the token is fresh.
+- **A starting prompt in the args:** when a resident's `args` already end with a positional prompt, the adapter
+  sends no first message of its own.
 - **`prompt:`** (`AGENT_PROMPT_FILE`): the file is passed as `--append-system-prompt-file` at a fresh start,
   unless the agent's `args` already name one.
 - Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an

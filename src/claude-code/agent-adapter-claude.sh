@@ -54,7 +54,7 @@
 #   agent-adapter-claude list       name<TAB>session id<TAB>state<TAB>folder, newest first
 #   agent-adapter-claude supports   the verbs above, one per line
 # Exit: 0 done, 1 failed, 2 bad use, 3 not supported.
-# The facilitator wiring and the prompt (1.15.0, participant 1.5.0; backlog agents-facilitator-wiring):
+# The facilitator wiring and the prompt (1.15.1, participant 1.5.0; backlog agents-facilitator-wiring):
 # AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN (set only when the facilitator is installed and the
 # agent registered, never when it opted out) put FACILITATOR_HANDLE and FACILITATOR_TOKEN in the environment
 # of the claude process (the session's, and so its facilitator MCP server's) and nowhere else, and make the
@@ -1430,7 +1430,7 @@ if [ -n "${AGENT_MODEL-}" ]; then
     fi ;;
   esac
 fi
-# (1.15.0) the prompt file and the facilitator wiring (see the header). The handle and the token leave
+# (1.15.1) the prompt file and the facilitator wiring (see the header). The handle and the token leave
 # this process's variables for the claude process's environment only; the first message is added after
 # the agent's args at a fresh background start (a positional prompt must come last).
 FAC_HANDLE="${AGENT_FACILITATOR_HANDLE-}" FAC_TOKEN="${AGENT_FACILITATOR_TOKEN-}"
@@ -1450,7 +1450,7 @@ has_prompt() {
       value) st=none; continue ;;
     esac
     case "$a" in
-      --) st=dd ;;
+      --) st="dd" ;;
       --model | --permission-mode | --name | -n | --agent | --settings | --append-system-prompt | --append-system-prompt-file | --system-prompt | --system-prompt-file | --session-id | --effort | --output-format | --input-format | --max-turns | --resume | -r | --fallback-model | --setting-sources | --plugin-dir | --prompt-suggestions) st=value ;;
       --allowedTools | --allowed-tools | --disallowedTools | --disallowed-tools | --add-dir | --mcp-config | --tools | --betas | --agents) st=many ;;
       -*) st=none ;;

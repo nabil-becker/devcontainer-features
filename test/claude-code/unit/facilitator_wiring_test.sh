@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Docker-free tests of agent-adapter-claude's facilitator wiring and prompt (claude-code 1.15.0,
+# Docker-free tests of agent-adapter-claude's facilitator wiring and prompt (claude-code 1.15.1,
 # participant 1.5.0): given AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN the adapter makes the
 # shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator mcp`, never with a handle
 # or token in it, left alone when `claude mcp get facilitator` finds it), starts claude with
@@ -83,6 +83,17 @@ reset
 out="$(FAKE_MCP_FAIL=1 AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad start-bg support "$repo" --)"
 check 'mcp add failing: the agent still starts' 1 "$(grep -c '^--bg' "$FAKE_CALLS")"
 contains 'mcp add failing: said' "$out" 'could not make the facilitator MCP entry'
+
+# a starting prompt already in the args: no first message of ours (and one after a variadic flag is not a prompt)
+GO="go: call the facilitator receive tool now and keep to your loop."
+for case in 'positional after a value flag|--model haiku do-it-now|1' 'after --|--model haiku -- do-it-now|1' 'after --flag=value|--model=haiku do-it-now|1' 'a prompt then a flag|--model haiku do-it-now --remote-control|1' 'a value flag only|--permission-mode dontAsk|0' 'a variadic flag with its values|--allowedTools Read,Grep Glob|0' 'a variadic flag after a flag|--model haiku --allowedTools Read|0'; do
+  label="${case%%|*}"; rest="${case#*|}"; args="${rest%|*}"; has="${rest##*|}"
+  reset
+  # shellcheck disable=SC2086
+  AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_FACILITATOR_LOOP=1 ad start-bg support "$repo" -- $args >/dev/null
+  if [ "$has" = 1 ]; then lacks "args with a prompt ($label): no first message" "$(bg_call)" "go: call"
+  else contains "args without a prompt ($label): the first message" "$(bg_call)" "$GO"; fi
+done
 
 # without the variables: nothing
 reset

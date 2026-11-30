@@ -645,7 +645,9 @@ the `SESSIONS` / `HOST_SESSION` settings, which claude-code 2.0 removes; the mig
 
 ## Changes
 
-### [2.7.0] - 2026-11-30
+### [2.7.1] - 2026-11-30
+
+This change was first numbered 2.7.0; ghcr already serves a 2.7.0 published by `nabil-becker/the-stockroom`, so it is 2.7.1 (ADR 0089).
 
 #### Added
 

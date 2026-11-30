@@ -81,7 +81,7 @@ page exists.
   container's environment (`containerEnv`) or in `.devcontainer/.env`. Keeping both Features for a
   while is fine: one copy is installed, and `task agents:version` and `task agents:check` print one
   line, `deprecated: use claude-code participants: true`, until the `agents` line goes.
-- **Connected to the facilitator at start (1.15.0, participant 1.5.0).** When `facilitator` is on the PATH
+- **Connected to the facilitator at start (1.15.1, participant 1.5.0).** When `facilitator` is on the PATH
   and the agent is registered (`facilitator register`, so `tokens/<name>` exists), `agents start|up` of
   the agent makes the one shared MCP entry (`claude mcp add --scope user facilitator -- facilitator mcp`,
   once, no handle or token in it) and starts Claude Code with `FACILITATOR_HANDLE=<name>` and
@@ -89,6 +89,9 @@ page exists.
   `resident` agent also gets the first message "go: call the facilitator receive tool now ...", so it
   starts its receive loop itself; a wake stays bare (see "Don't wake a resident session with flags"), so a
   woken conversation continues where it was. `facilitator: false` in the agent's list entry opts it out.
+  A token older than the container start (the facilitator's post-start makes them again, maybe after this
+  Feature's) is never used: the resident is started by a short-lived background watcher once it is fresh.
+  When `args` already end with a positional prompt no first message is sent.
   `prompt: <repo-relative file>` is added to the system prompt (`--append-system-prompt-file`) at a fresh
   start: the place for the agent's persona and its loop rules.
 
@@ -600,7 +603,9 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 ## Changes
 
-### [1.15.0] - 2026-11-30
+### [1.15.1] - 2026-11-30
+
+This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).
 
 #### Added
 
@@ -613,6 +618,11 @@ the CLI) contend for `.claude.json.lock`; run one.
   (`AGENT_FACILITATOR_LOOP=1`) a fresh background start gets the first message "go: call the facilitator
   receive tool now ...", so it begins the loop by itself; a wake stays bare (a woken conversation continues
   where it was; one that was waiting in `receive` needs a message from a person to start the loop again).
+- **Start order:** `claude-code-post-start` runs `agents up --post-start --await-facilitator`: a resident
+  whose facilitator token is older than the container start (the facilitator's post-start has not run yet) is
+  held back and started by a short-lived background watcher once the token is fresh.
+- **A starting prompt in the args:** when a resident's `args` already end with a positional prompt, the adapter
+  sends no first message of its own.
 - **`prompt:`** (`AGENT_PROMPT_FILE`): the file is passed as `--append-system-prompt-file` at a fresh start,
   unless the agent's `args` already name one.
 - Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an

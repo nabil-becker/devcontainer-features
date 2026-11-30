@@ -344,7 +344,9 @@ the line "manage the environment, not the CLI" (NFR-13); `trust` answers exit 3 
 
 ## Changes
 
-### [0.4.0] - 2026-11-30
+### [0.4.1] - 2026-11-30
+
+This change was first numbered 0.4.0; ghcr already serves a 0.4.0 published by `nabil-becker/the-stockroom`, so it is 0.4.1 (ADR 0089).
 
 #### Added
 

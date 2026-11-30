@@ -48,7 +48,7 @@ printf 'sekrit-support-token\n' > "$T/home/tokens/support"
 printf 'sekrit-lone-token\n' > "$T/home/tokens/lone"
 echo 'You are @support.' > "$repo/.devcontainer/support-prompt.txt"
 export FAKE_ENV="$T/env" FAKE_SESSIONS="$T/sessions" AGENTS_STATE_DIR="$T/state" AGENTS_START_ID=start-1
-export FACILITATOR_HOME="$T/home" AGENTS_SETTLE_INTERVAL=0 AGENTS_SETTLE_TIMEOUT=0
+export FACILITATOR_HOME="$T/home" AGENTS_CONTAINER_START=1 AGENTS_SETTLE_INTERVAL=0 AGENTS_SETTLE_TIMEOUT=0
 unset AGENTS_FILE AGENTS_FILE_TASK_VAR AGENTS_TTY CLAUDE_CODE_CHILD_SESSION AGENT_SESSION_NAME PARTICIPANTS_FILE
 reset() { : > "$FAKE_ENV"; : > "$FAKE_SESSIONS"; rm -rf "$T/state"; }
 run() { (cd "$repo" && PATH="$bin:$PATH" agents "$@" 2>&1); }
@@ -125,6 +125,33 @@ out="$(run check)"
 contains 'facilitator must be true or false' "$out" "facilitator 'maybe' must be true or false"
 contains 'prompt must stay inside the repository (..)' "$out" "prompt '../outside.txt' must be a path inside the repository"
 contains 'prompt must stay inside the repository (absolute)' "$out" "prompt '/etc/passwd' must be a path inside the repository"
+
+# a stale token (older than this container start): never given to an adapter; up holds the resident back
+# and --await-facilitator leaves a watcher that starts it once the token is fresh
+cat > "$repo/.devcontainer/agents.yml" <<'YAML'
+agents:
+  - name: support
+    cli: fake
+    kind: resident
+YAML
+reset
+touch -d '2001-01-01 00:00:00' "$T/home/tokens/support"
+AGENTS_CONTAINER_START="$(date +%s)"; export AGENTS_CONTAINER_START
+out="$(run up --no-wait)"
+contains 'stale token: the resident is held back, said' "$out" 'support: not started yet: its facilitator token is from an earlier container start'
+check 'stale token: no adapter start' "" "$(grep '^start-bg' "$FAKE_ENV")"
+out="$(run start support)"
+contains 'stale token: start says it goes without the facilitator' "$out" 'starts without the facilitator'
+reset
+touch -d '2001-01-01 00:00:00' "$T/home/tokens/support"
+export AGENTS_FACILITATOR_AWAIT=20 AGENTS_FACILITATOR_AWAIT_INTERVAL=1
+out="$(run up --no-wait --post-start --await-facilitator)"
+contains 'await: a watcher is said' "$out" 'waiting in the background'
+check 'await: nothing started while the token is stale' "" "$(grep '^start-bg' "$FAKE_ENV")"
+touch "$T/home/tokens/support"   # the facilitator's start makes it again
+for _ in $(seq 1 15); do grep -q '^start-bg|support|support|sekrit-support-token|1|' "$FAKE_ENV" && break; sleep 1; done
+check 'await: the watcher starts it wired once the token is fresh' "start-bg|support|support|sekrit-support-token|1|" "$(env_of start-bg support)"
+unset AGENTS_FACILITATOR_AWAIT AGENTS_FACILITATOR_AWAIT_INTERVAL
 
 echo
 echo "$pass passed, $fail failed"

@@ -1546,6 +1546,7 @@ cmd_up() {
       n=$((t / 2))
       mkdir -p "$STATE_DIR/logs" 2>/dev/null
       echo "agents: waiting in the background (up to ${t}s) for the facilitator's start to make the tokens again."
+      # shellcheck disable=SC2016  # the watcher's script is single-quoted on purpose
       nohup setsid bash -c '
         for ((k = 0; k < $1; k++)); do
           sleep "${AGENTS_FACILITATOR_AWAIT_INTERVAL:-2}"

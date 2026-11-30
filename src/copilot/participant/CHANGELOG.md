@@ -20,11 +20,17 @@ copy. Backward compatible within a major (NFR-5): `agents.yml` and `AGENTS_FILE`
   adapter's environment only, never printed or written), and, for a `resident`,
   `AGENT_FACILITATOR_LOOP=1`. The Claude Code adapter makes the shared MCP entry once, starts the CLI with
   `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in its environment and gives a resident a first message, so
-  it starts its receive loop by itself (claude-code 1.15.0). Before this, `task agents -- <name>` started a
+  it starts its receive loop by itself (claude-code 1.15.1). Before this, `task agents -- <name>` started a
   participant that could not receive until a person ran `facilitator snippet` by hand.
 - **`prompt:`**, an optional per-agent key: a repository-relative file the CLI adds to its system prompt at a
   fresh start (`AGENT_PROMPT_FILE`, an absolute path; a missing file is said and the agent starts without it).
 - **`facilitator: false`**, an optional per-agent key: opts one agent out of the wiring.
+- **Start order.** A token is made again at every container start by the facilitator's own post-start hook,
+  which may run after claude-code's. A token older than the container start is never given to an agent:
+  `agents up` holds that resident back and says so, `agents start` starts the agent without the
+  facilitator and says so, and `agents up --post-start --await-facilitator` (what claude-code's hook runs)
+  leaves a detached watcher that runs `up` again every 2 seconds (up to `AGENTS_FACILITATOR_AWAIT`, default
+  300) until the token is fresh. `AGENTS_CONTAINER_START` overrides the start time (default `/proc/1`'s).
 - Backward compatible: a list without the two keys, and a container without the facilitator, behave as before.
   An adapter that ignores the new variables (copilot) is unaffected.
 
