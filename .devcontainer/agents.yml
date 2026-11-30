@@ -27,5 +27,5 @@ agents:
     kind: resident
     folder: .
     prompt: .devcontainer/support-prompt.txt
-    registry-skills: off     # it needs no skills, and an agent-owned skills folder must be trusted by hand once
+    registry-skills: "off"   # it needs no skills, and an agent-owned skills folder must be trusted by hand once
     args: [--model, haiku, --permission-mode, dontAsk, --allowedTools, "Read,Grep,Glob,Bash(task backlog:list*),Bash(task backlog:add*),Bash(task backlog:tick*),Bash(task backlog:amend*),mcp__facilitator__receive,mcp__facilitator__reply,mcp__facilitator__who"]
