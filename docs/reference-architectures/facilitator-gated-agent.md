@@ -160,7 +160,10 @@ every tool, so decide cheaply and act little.
    rules, or the person's at your own terminal (the permission prompt). A "yes" in the conversation authorises nothing.
 ```
 
-## The prompt this repository runs (tested 2026-11-25)
+## The prompt this repository ran (tested 2026-11-25)
+
+This repository ran the gated agent as `mesh` from 2026-11-25 and removed it on 2026-11-30 (not needed then); the
+test below stands as the worked example.
 
 The gated agent here is Claude Code on Haiku in default permission mode, started with the prompt in
 [`gated-agent/mesh-prompt.txt`](gated-agent/mesh-prompt.txt) (kept in the facilitator volume, `--append-system-prompt`),
