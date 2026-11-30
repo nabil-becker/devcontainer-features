@@ -175,10 +175,12 @@ class Facilitator:
         h, n = router.split(author)
         return n if n and n != self.mesh.node_id else h
 
-    def message_mode(self, author: str) -> tuple[str, str]:
+    def message_mode(self, author: str, assignee: str | None = None) -> tuple[str, str]:
         """(the approval mode, the level) this node applies to a message by `author` that did not start in this node's own
         agents: another node's by its card's level, an HTTP client's by the HTTP level; ('none', 'local') otherwise. The
-        receiving node decides, whatever the sender's node did."""
+        receiving node decides, whatever the sender's node did. For a message of another node addressed to `assignee`
+        (this node's agent, a handle or a principal), that agent's own approval (mesh.yml expose.<handle>, 0.9.3) replaces
+        the level's; the level in the answer is still the sender's."""
         local = self.local_of(author)
         if local is not None:
             if self.is_http(local):
@@ -189,7 +191,19 @@ class Facilitator:
         card = self.net.cards().get(n) if self.net.active else None
         if not card:
             return "none", "local"
-        return self.mesh.limit(card["level"], "approval")[0], card["level"]
+        mode = self.mesh.limit(card["level"], "approval")[0]
+        own = self.agent_override(assignee)
+        return (own[0] if own else mode), card["level"]
+
+    def agent_override(self, assignee: str | None) -> tuple[str, str] | None:
+        """(approval, source) of the mesh.yml expose entry of this node's agent `assignee`, None when it sets none."""
+        h = self.local_of(assignee) if assignee else None
+        return self.mesh.agent_approval(h) if h else None
+
+    def cross_assignees(self, proj: dict, mid: str, submitted: bool = True) -> list[str]:
+        """The handles of this node's agents with a task for message `mid` (a submitted one, unless `submitted` is False)."""
+        return sorted({self.local_of(t["assignee"]) for r in proj["routes"].get(mid, []) for t in r["tasks"]
+                       if self.local_of(t["assignee"]) and (not submitted or proj["tasks"][t["task"]]["state"] == "submitted")})
 
     def own_answers(self, conv: str, led, proj: dict) -> tuple[set, set, set]:
         """(message ids approved, message ids denied, message ids with a held notice) by notices that THIS node's
@@ -204,12 +218,12 @@ class Facilitator:
                     {"approved": ok, "denied": no, "approval": held}[n["code"]].add(r["message_id"])
         return ok, no, held
 
-    def hold_state(self, conv: str, led, proj: dict, mid: str, mode: str | None = None) -> str:
+    def hold_state(self, conv: str, led, proj: dict, mid: str, mode: str | None = None, assignee: str | None = None) -> str:
         """'' (delivered or no approval needed), 'held' (waits for a person), 'denied' or 'expired' (held more than
         HELD_DAYS: never delivered) for a message under every-message or per-conversation."""
         m = proj["messages"][mid]
         if mode is None:
-            mode = self.message_mode(m["from"])[0]
+            mode = self.message_mode(m["from"], assignee)[0]
         if mode not in MESSAGE_APPROVALS:
             return ""
         ok, no, _ = self.own_answers(conv, led, proj)
@@ -239,18 +253,25 @@ class Facilitator:
                 continue
             for mid in proj["order"]:
                 m = proj["messages"][mid]
-                mode, level = self.message_mode(m["from"])
-                if mode not in MESSAGE_APPROVALS:
-                    continue
                 rs = proj["routes"].get(mid, [])
                 if self.local_of(m["from"]) is None:
-                    if not any(self.local_of(t["assignee"]) and proj["tasks"][t["task"]]["state"] == "submitted"
-                               for r in rs for t in r["tasks"]):
+                    # each of this node's agents with a task for it decides by its own approval (the level's unless expose sets one)
+                    mode, level = "none", ""
+                    for a in self.cross_assignees(proj, mid):
+                        md, lv = self.message_mode(m["from"], a)
+                        if md in MESSAGE_APPROVALS and self.hold_state(c, led, proj, mid, md, a) in ("held", "expired"):
+                            mode, level = md, lv
+                            break
+                    if mode == "none":
                         continue
-                elif not (rs and not any(r["tasks"] for r in rs) and any(h["reason"] == "approval" for h in rs[-1]["held"])):
-                    continue
-                if self.hold_state(c, led, proj, mid, mode) not in ("held", "expired"):
-                    continue
+                else:
+                    mode, level = self.message_mode(m["from"])
+                    if mode not in MESSAGE_APPROVALS:
+                        continue
+                    if not (rs and not any(r["tasks"] for r in rs) and any(h["reason"] == "approval" for h in rs[-1]["held"])):
+                        continue
+                    if self.hold_state(c, led, proj, mid, mode) not in ("held", "expired"):
+                        continue
                 age = now - clients_mod.parse_iso(m["at"])
                 out.append({"conversation": c, "message_id": mid, "from": m["from"], "node": self.sender_of(m["from"]),
                             "level": level, "mode": mode, "line": (m["text"].strip().splitlines() or [""])[0][:80],
@@ -301,6 +322,30 @@ class Facilitator:
         except Exception:                      # noqa: BLE001 - the notice in the conversation is the record; audit replay catches up
             pass
 
+    def note_overrides(self, conv: str) -> int:
+        """Records, once per message, in the audit register, each message of another node that an agent's own approval
+        (mesh.yml expose.<handle>, 0.9.3) lets through where the level's approval would have held it, so `verify` can say
+        why it was not held. A message the level would not have held is not recorded."""
+        try:
+            led, proj, _ = self.record.read(conv)
+            done = {e["subject"] for e in self.audit.events() if e["event"] == "message-no-approval"}
+        except Exception:                      # noqa: BLE001
+            return 0
+        n = 0
+        for mid in proj["order"]:
+            m = proj["messages"][mid]
+            if self.local_of(m["from"]) is not None or mid in done:
+                continue
+            for a in self.cross_assignees(proj, mid, False):
+                own = self.agent_override(a)
+                lvl = self.message_mode(m["from"])
+                if own and own[0] == "none" and lvl[0] != "none":
+                    self.audit_event("message-no-approval", mid, FACILITATOR,
+                                     f"agent override, {a}: {own[1]} approval none; limits.{lvl[1]}.approval {lvl[0]} would have applied")
+                    n += 1
+                    break
+        return n
+
     def note_held(self, conv: str) -> int:
         """Marks in the record, with a notice of this node's facilitator, each message of another node that waits here for
         a person (every-message, per-conversation), so the sender's replica shows it is held and why. Once per message."""
@@ -312,12 +357,15 @@ class Facilitator:
         n = 0
         for mid in proj["order"]:
             m = proj["messages"][mid]
-            mode, level = self.message_mode(m["from"])
-            if mode not in MESSAGE_APPROVALS or self.local_of(m["from"]) is not None or mid in seen:
+            if self.local_of(m["from"]) is not None or mid in seen:
                 continue
-            if not any(self.local_of(t["assignee"]) for r in proj["routes"].get(mid, []) for t in r["tasks"]):
-                continue
-            if self.hold_state(conv, led, proj, mid, mode) != "held":
+            mode, level = "none", ""
+            for a in self.cross_assignees(proj, mid):
+                md, lv = self.message_mode(m["from"], a)
+                if md in MESSAGE_APPROVALS and self.hold_state(conv, led, proj, mid, md, a) == "held":
+                    mode, level = md, lv
+                    break
+            if mode == "none":
                 continue
             self.record.add(conv, FACILITATOR, "notice", {"thread": conv, "code": "approval", "text":
                             f"held at {self.mesh.node_id}: a person there must approve this message from {m['from']} before it "
@@ -491,14 +539,14 @@ class Facilitator:
             out.append({"conversation": c, "message_id": mid, "delivered": r["delivered"], "to": r["to"]})
         return out
 
-    def remote_first_contact(self, principal: str) -> bool:
+    def remote_first_contact(self, principal: str, assignee: str | None = None) -> bool:
         """Whether a message from another node's agent waits for a person's approval (level public, approval first-contact,
         and no unexpired approval of that agent): the receiving node enforces it, whatever the sender's node did."""
         h, n = router.split(principal)
         if not n or n == self.mesh.node_id or not self.net.active:
             return False
         card = self.net.cards().get(n)
-        if not card or self.mesh.limit(card["level"], "approval")[0] != "first-contact":
+        if not card or self.message_mode(principal, assignee)[0] != "first-contact":
             return False
         ttl = mesh_mod.seconds(self.mesh.limit(card["level"], "approval_ttl")[0])
         ap = self.net.approvals().get(principal)
@@ -516,7 +564,7 @@ class Facilitator:
                     continue
                 for t in proj["tasks"].values():
                     m = proj["messages"].get(t["message_id"])
-                    if m and t["state"] == "submitted" and self.local_of(t["assignee"]) and self.remote_first_contact(m["from"]):
+                    if m and t["state"] == "submitted" and self.local_of(t["assignee"]) and self.remote_first_contact(m["from"], t["assignee"]):
                         seen.setdefault(m["from"], set()).add(c)
             for who, convs in sorted(seen.items()):
                 out.append({"client": who, "held": len(convs), "conversations": sorted(convs), "id": f"spiffe://{self.net.cards()[router.split(who)[1]]['card']['domain']}/node/{router.split(who)[1]}/agent/{router.split(who)[0]}"})
@@ -903,9 +951,9 @@ class Facilitator:
             for t in proj["tasks"].values():
                 if t["assignee"] == self.p(c, handle) and t["state"] == "submitted":
                     m = proj["messages"][t["message_id"]]
-                    if self.remote_first_contact(m["from"]):
+                    if self.remote_first_contact(m["from"], handle):
                         continue                        # another node's agent a person has not approved: held, shown to them
-                    if self.local_of(m["from"]) is None and self.hold_state(c, led, proj, t["message_id"]):
+                    if self.local_of(m["from"]) is None and self.hold_state(c, led, proj, t["message_id"], None, handle):
                         continue                        # every-message, per-conversation: held, denied or expired
                     out.append({"conv": c, "task": t["task"], "message": m, "pos": (t["at"], pos.get(t["history"][0][2], 0)),
                                 "members": proj["thread"]["members"]})

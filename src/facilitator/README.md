@@ -18,7 +18,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.2). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.2 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.3). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.3 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -304,7 +304,7 @@ trust:                           # SPIFFE trust domain -> level; a domain not li
   corp.example: private
 expose:                          # handle or full SPIFFE ID -> the widest level it may be reached from
   "*": local                     # the default: an agent opts outward, never inward
-  triage: private
+  triage: private                # or { level: private, approval: none }: this agent's own approval (see Approval)
 limits:                          # per level: hops, budget, rate, copy, svid_ttl, max_packet
   private:
     hops: 4
@@ -555,7 +555,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.2). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.2 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.3). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.3 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -764,6 +764,33 @@ limits:
   private:
     approval: every-message
 ```
+
+**One agent, its own approval (0.9.3).** In `expose`, an agent's entry is a level (`support: private`, as before) or a map
+`{level, approval}`, with `approval` one of the four values above. The receiving node applies it to what other nodes send
+**that agent**; every other agent keeps its level's setting, and so do held messages, `mail`, the notices, `approve` and `deny`.
+
+```yaml
+limits:
+  private:
+    approval: every-message
+expose:
+  "*": local
+  support: { level: private, approval: none }   # locked down (read-only, backlog only: the agent's own settings)
+```
+
+- **Both ways.** An agent may relax (`none` under a level that asks) or tighten (`every-message` under a level that does not):
+  tightening is harmless, so it is allowed. The key is on the agent's entry (a handle, a full SPIFFE ID, or `"*"`), and
+  `check` refuses an unknown value, an unknown key, an `approval` on a `local` entry (nothing from another node reaches it),
+  and **`approval: none` at `public`**: a public caller is a stranger, so only an agent exposed `private` may skip approval.
+- **Scope.** It applies to messages that cross from another node. An HTTP client's approval is still the HTTP level's
+  (`approval_gate`), whatever agent it addresses. A message with two local recipients is held for the one whose approval
+  asks and delivered to the one whose approval does not.
+- **Seen.** `facilitator check` lists each exposed agent's effective approval and its source (`support none (mesh.yml
+  expose.support)`, or `limits.<level>.approval` when it sets none), `facilitator explain <handle>` the same for one.
+- **Audit.** A message an override lets through where the level would have held it is an audit entry `message-no-approval`
+  (the message, the agent, the entry that set it, the level's mode that would have applied); `facilitator verify` prints
+  `no approval: agent override, <handle>` under it, so the record says why it was not held. Only the entries the node saw
+  arrive are recorded: an override added later does not rewrite what was already delivered.
 
 - **Held, in the record.** The message is written (a replica holds it like any other) and the receiving node's facilitator
   adds a signed notice `approval` to the conversation ("held at <node>: a person there must approve ...") that the sender's
@@ -1525,6 +1552,22 @@ CLI for real, and a leaf client otherwise; `test_http.py` and `test_http_endpoin
 
 ## Changes
 
+### [0.9.3] - 2026-11-30
+
+0.9.2 is the number already released; this is the next. Consumers adopt nothing unless they use the map form: a `mesh.yml`
+with plain `expose` entries behaves exactly as before. Rebuild the container only to take it.
+
+#### Added
+
+- **A per-agent approval.** `expose.<handle>` accepts `{ level, approval }` besides the level string. The receiving node
+  applies that approval to what other nodes send that agent (`none`, `first-contact`, `every-message`, `per-conversation`),
+  while every other agent keeps its level's `limits.<level>.approval`. Example: `support: { level: private, approval: none }`
+  under `limits.private.approval: every-message`. An agent may relax or tighten its level; `none` is refused at `public`, and
+  `approval` on a `local` entry is refused (`facilitator check`).
+- `facilitator check` lists each exposed agent's effective approval and its source; `facilitator explain <handle>` shows it.
+- **Audit.** A message an agent's own approval let through where its level would have held it is a `message-no-approval` entry
+  of the audit register, and `facilitator verify` prints `no approval: agent override, <handle>` under it.
+
 ### [0.9.2] - 2026-11-30
 
 Version 0.9.1 was published from nabil-becker/the-stockroom (2026-11-26: newer node bundles downloaded from that repository's releases); 0.9.2 is this repository's next version until the facilitator moves there.
@@ -1590,56 +1633,6 @@ container. No new Python dependency.
 - `http_ready` asks for a person in `facilitator.yml` whenever the HTTP level's approval is not `none` (it asked for
   `first-contact` only).
 - `bundleVersion` defaults to `0.9.0`: the Feature installs the published node bundle `facilitator-bundle-v0.9.0`
-  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
-
-### [0.8.0] - 2026-11-24
-
-Cloud AIs over OAuth 2.1 (slice N5b of the facilitator-node proposal; ruling PB3, ADR-0070 decisions 1, 2 and 5 to 8). The node is
-an OAuth **resource server only**; bearer tokens keep working beside it, and a node that sets no `http.issuers` behaves as
-0.7.0 (except that the well-known metadata path now answers 404 until issuers are set). Rebuild the container. No new
-Python dependency: the bundle already carries PyJWT and `cryptography` (the `mcp` library's).
-
-#### Added
-
-- **`facilitator.http.issuers`**: the allow list of authorization servers whose JWT access tokens are accepted. Each entry has a
-  `name` (a handle, at most 24 characters), the `issuer` URL, and optionally `jwks_uri` (else found from the issuer's
-  discovery document), `algorithms` (default RS256 and ES256; `none` and `HS*` are refused), `scope` (default
-  `facilitator:participate`) and `audience` (default the node's resource URL). It needs `http.url`, the public HTTPS
-  address, and beyond loopback TLS or `behind_proxy: true` as before (ADR-0070 decision 8). `check` lints every option and
-  fetches nothing.
-- **The token checks** (`oauth.py`): issuer, algorithm, signature against the issuer's JWKS (fetched over HTTPS, kept an hour,
-  re-read once a minute for an unknown `kid`), `exp`, the audience of this node's `/mcp` URL (RFC 8707), the scope. A refused
-  token is a 401 with `WWW-Authenticate: Bearer error="invalid_token", resource_metadata=...` and no detail; a token without
-  the scope is a 403 `insufficient_scope`; **keys that cannot be read close the door** (503, not counted against the caller,
-  the log says why).
-- **The RFC 9728 protected-resource metadata** at `/.well-known/oauth-protected-resource` and `.../mcp`, naming the node's
-  resource, the authorization servers and the scope; and a 401 with `resource_metadata` for a request with no token, so a cloud
-  AI finds where to log in.
-- **An OAuth client is the (issuer, subject)** of its token, enrolled on its first valid token and held until a person approves
-  it (first contact, as for a bearer client); handle `<issuer name>-<subject>`; the same HTTP client in every other way (never
-  `human`, the participant tools only, `http.<home domain>`, the public limits). Its packets carry `via` = `{transport: http,
-  auth: oauth, client, issuer, subject}`; `transcript` and `verify` show it. The conversation type accepts `subject` in `via`.
-- **`facilitator http issuers`** reads each issuer's keys now and says which are readable; `facilitator http list` shows an OAuth
-  client's issuer and subject; `check` has an `http oauth` line.
-- **`facilitator http forget <client>`** (task `facilitator:http-forget`, ruling OA3): a person's act that drops a revoked or denied client's entry so the same login (OAuth: issuer and subject; bearer: the name) is new next time, enrolled again and held for approval; a live client is refused; a `forget` event is written to the audit log and register.
-- **`facilitator.http.insecure: true`** (ruling OA6): plain `http://` for `http.url` on any address, and the TLS rule beyond loopback waived, for a local machine or a test environment; every start and `check` warn that tokens travel in plain text; refused under `preset: open`.
-- **`task facilitator:oauth-local`** (`oauth-local-keycloak`): Claude Code's OAuth login tried on one machine with no public address: Keycloak 26.8.2 (pinned by digest) in the internal Docker as the login server and a node with `http.insecure`; `task test:facilitator-oauth-local` runs the browserless part (dynamic registration, code + PKCE + resource, the token, the node) against them.
-- **With `http.insecure`, an issuer's `jwks_uri` (and its discovery document) may be plain `http://` on any host**, so a node in a cluster reads the keys from the issuer's in-cluster service while the issuer URL the browser sees is `http://localhost:...` (`oauth.py`, `participants.py`; unit-tested). Without `insecure` the rule is as before: https, or http on loopback.
-- **`task facilitator:oauth-local-k8s`**: the same OAuth test in the workstation's Rancher Desktop cluster (`test/facilitator/oauth-local/k8s/`, namespace `facilitator-oauth-test`): Keycloak and the hub of the `rancher-desktop` overlay with its HTTP endpoint and a public test agent, both Services LoadBalancers that Rancher Desktop forwards to the machine's localhost, so Claude Code on Windows can log in.
-- **The hub's StatefulSet sets `fsGroupChangePolicy: OnRootMismatch`**: without it the kubelet adds group read/write to every file of the state volume at each pod start, and `ssh-keygen` then refuses the node's own signing key after the first restart. (Fix to the base manifests of this release; redeploy.)
-- NOTES: "MCP over HTTP for cloud AIs", a section per setting and how a person connects a claude.ai custom connector.
-- Tests: `test_oauth.py` (a local test issuer; the right and the wrong audience, expired, wrong issuer, wrong scope, alg none,
-  HS256 forged with the public key, a rotated key, keys that cannot be read, the endpoint's statuses and challenges, enrolment,
-  approval, `via`), more in `test_http.py`, and `test/facilitator/oauth_flow.sh` (`task test:facilitator-oauth`): an MCP
-  client holding an OAuth token end to end through a built bundle's endpoint.
-
-#### Changed
-
-- The well-known metadata path answers **404** on a node with no `http.issuers` (0.7.0 answered the library's metadata naming
-  the node itself as its authorization server, which was wrong: a node hosts none).
-- A revoked or denied OAuth client is no longer refused for good: a person can `forget` it.
-- `facilitator.http.issuers` is no longer refused; a bare list of URLs is refused by name (an entry needs a `name`).
-- `bundleVersion` defaults to `0.8.0`: the Feature installs the published node bundle `facilitator-bundle-v0.8.0`
   (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/facilitator/CHANGELOG.md).

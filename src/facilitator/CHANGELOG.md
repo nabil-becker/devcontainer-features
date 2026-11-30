@@ -6,6 +6,22 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.3] - 2026-11-30
+
+0.9.2 is the number already released; this is the next. Consumers adopt nothing unless they use the map form: a `mesh.yml`
+with plain `expose` entries behaves exactly as before. Rebuild the container only to take it.
+
+### Added
+
+- **A per-agent approval.** `expose.<handle>` accepts `{ level, approval }` besides the level string. The receiving node
+  applies that approval to what other nodes send that agent (`none`, `first-contact`, `every-message`, `per-conversation`),
+  while every other agent keeps its level's `limits.<level>.approval`. Example: `support: { level: private, approval: none }`
+  under `limits.private.approval: every-message`. An agent may relax or tighten its level; `none` is refused at `public`, and
+  `approval` on a `local` entry is refused (`facilitator check`).
+- `facilitator check` lists each exposed agent's effective approval and its source; `facilitator explain <handle>` shows it.
+- **Audit.** A message an agent's own approval let through where its level would have held it is a `message-no-approval` entry
+  of the audit register, and `facilitator verify` prints `no approval: agent override, <handle>` under it.
+
 ## [0.9.2] - 2026-11-30
 
 Version 0.9.1 was published from nabil-becker/the-stockroom (2026-11-26: newer node bundles downloaded from that repository's releases); 0.9.2 is this repository's next version until the facilitator moves there.

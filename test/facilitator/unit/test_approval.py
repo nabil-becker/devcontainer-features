@@ -334,4 +334,148 @@ def test_every_message_holds_an_http_clients_messages_one_by_one():
         e.close()
 
 
+
+
+# ---------------------------------------------------------------- one agent, its own approval (0.9.3, per-agent-approval)
+
+AGENT = """preset: team
+role: peer
+node:
+  id: node-a
+  name: a.mesh.test
+  domain: a.mesh.test
+  listen:
+    private: 0.0.0.0:46358
+  join: 0.0.0.0:46359
+trust:
+  a.mesh.test: private
+expose:
+  "*": private
+  jester: {{ level: private, approval: {agent} }}
+limits:
+  private:
+    approval: {mode}
+"""
+
+
+def agent_env(agent="none", mode="every-message"):
+    return env_with(text=AGENT.format(agent=agent, mode=mode))
+
+
+def parse(text):
+    return mesh_mod.parse("preset: team\n" + text, Path("mesh.yml"))
+
+
+def test_the_short_form_is_unchanged_and_the_map_form_is_parsed():
+    m = parse('expose:\n  "*": local\n  triage: private\n')
+    assert not m.findings and m.exposure("triage") == "private" and m.agent_approval("triage") is None
+    assert m.expose_approval == {}
+    m = parse('expose:\n  "*": local\n  support: { level: private, approval: none }\n  other: { level: private }\n'
+              'limits:\n  private:\n    approval: every-message\n')
+    assert not m.findings, m.findings
+    assert m.exposure("support") == "private" and m.exposure("other") == "private" and m.exposure("x") == "local"
+    assert m.agent_approval("support") == ("none", "mesh.yml expose.support")
+    assert m.agent_approval("other") is None and m.agent_approval("x") is None
+    assert m.limit("private", "approval")[0] == "every-message"
+
+
+def test_check_refuses_a_bad_approval_a_bad_key_and_none_at_public_and_a_local_agent_with_one():
+    m = parse("expose:\n  support: { level: private, approval: sometimes }\n")
+    assert any(f.rule == "bad-value" and "every-message" in f.message for f in m.findings), m.findings
+    m = parse("expose:\n  support: { level: private, approvl: none }\n")
+    assert any("approvl" in f.message for f in m.findings), m.findings
+    m = mesh_mod.parse("preset: open\nexpose:\n  support: { level: public, approval: none }\n", Path("mesh.yml"))
+    assert any("none is refused at public" in f.message for f in m.findings), m.findings
+    m = mesh_mod.parse("preset: open\nexpose:\n  support: { level: public, approval: first-contact }\n", Path("mesh.yml"))
+    assert not m.findings and m.agent_approval("support")[0] == "first-contact"      # only none is refused at public
+    m = parse("expose:\n  support: { level: local, approval: none }\n")
+    assert any("local agent takes no approval" in f.message for f in m.findings), m.findings
+    assert m.expose_approval == {}                                                    # a finding makes none of it believed
+
+
+def test_an_agent_with_approval_none_takes_a_message_without_a_hold_and_the_level_still_holds_the_others():
+    e = agent_env("none", "every-message")
+    try:
+        fac = e.register_all()
+        r = Remote(fac)
+        c1, c2 = r.conversation("jester"), r.conversation("domain-expert-one")
+        m1 = r.say(c1, "to the locked-down agent", local="jester")
+        m2 = r.say(c2, "to the other", local="domain-expert-one", )
+        assert waiting(fac, "jester") == [m1]                                         # delivered, no hold
+        assert waiting(fac, "domain-expert-one") == []                                # the level's every-message holds it
+        assert [h["message_id"] for h in fac.held_messages()] == [m2]
+        assert fac.note_held(c1) == 0 and fac.note_held(c2) == 1
+        assert "held for your approval" in fac.mail_notice("you")
+        # approve and deny work unchanged for what is still held
+        out = e.session(fac, "you").approve(m2)
+        assert out["answered"][0]["answer"] == "approved" and waiting(fac, "domain-expert-one") == [m2]
+    finally:
+        e.close()
+
+
+def test_an_agent_may_also_tighten_its_level():
+    e = agent_env("every-message", "none")
+    try:
+        fac = e.register_all()
+        r = Remote(fac)
+        c1, c2 = r.conversation("jester"), r.conversation("domain-expert-one")
+        m1 = r.say(c1, "held by the agent's own rule", local="jester")
+        m2 = r.say(c2, "the level lets it flow", local="domain-expert-one")
+        assert waiting(fac, "jester") == [] and waiting(fac, "domain-expert-one") == [m2]
+        assert [h["message_id"] for h in fac.held_messages()] == [m1]
+        assert fac.held_messages()[0]["mode"] == "every-message"
+        assert fac.note_held(c1) == 1
+        assert fac.note_overrides(c1) == 0 and fac.note_overrides(c2) == 0            # not an override that let anything through
+    finally:
+        e.close()
+
+
+def test_a_first_contact_agent_override_asks_once_per_sender():
+    e = agent_env("first-contact", "none")
+    try:
+        fac = e.register_all()
+        r = Remote(fac)
+        conv = r.conversation("jester")
+        mid = r.say(conv, "hello", local="jester")
+        assert waiting(fac, "jester") == [] and fac.remote_first_contact(r.principal, "jester")
+        assert not fac.remote_first_contact(r.principal, "domain-expert-one")
+        assert [a["client"] for a in fac.pending_approvals()] == [r.principal]
+        fac.approve_client(r.principal, "you")
+        assert waiting(fac, "jester") == [mid]
+    finally:
+        e.close()
+
+
+def test_verify_says_the_message_was_not_held_because_of_an_agent_override():
+    e = agent_env("none", "every-message")
+    try:
+        fac = e.register_all()
+        r = Remote(fac)
+        conv = r.conversation("jester")
+        mid = r.say(conv, "hi", local="jester")
+        assert fac.note_overrides(conv) == 1 and fac.note_overrides(conv) == 0         # once
+        ev = [x for x in fac.audit.events() if x["event"] == "message-no-approval"]
+        assert len(ev) == 1 and ev[0]["subject"] == mid and "agent override, jester" in ev[0]["detail"]
+        w = verify_mod.Walker(fac)
+        lines = w.walk(conv, mid)
+        assert any("no approval: agent override, jester" in ln for ln in lines), lines
+    finally:
+        e.close()
+
+
+def test_check_and_explain_show_each_agents_effective_approval_and_source():
+    e = agent_env("none", "every-message")
+    try:
+        e.register_all()
+        bin_ = str(helpers.SRC / "bin" / "facilitator")
+        r = subprocess.run([sys.executable, "-I", bin_, "check", "--json"], capture_output=True, text=True)
+        parts = {p["part"]: p for p in json.loads(r.stdout)}
+        d = parts["agent approval"]["detail"]
+        assert "jester none (mesh.yml expose.jester)" in d and "* every-message (limits.private.approval)" in d, d
+        r = subprocess.run([sys.executable, "-I", bin_, "explain", "jester"], capture_output=True, text=True)
+        assert "agent approval: none (mesh.yml expose.jester)" in r.stdout, r.stdout + r.stderr
+    finally:
+        e.close()
+
+
 helpers.run_tests(globals()) if __name__ == "__main__" else None

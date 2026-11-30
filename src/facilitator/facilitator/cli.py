@@ -299,6 +299,13 @@ def cmd_check(a) -> int:
                                      + ("" if fac.mesh.limit(lv, 'approval')[1].startswith("the default") else " (mesh.yml)")
                                      for lv in ("local", "private", "public")) + " (what a person must approve before a message "
          "that crosses from another node, or from an HTTP client, is delivered)", needed=False)
+    if fac.mesh.expose_approval:
+        def eff(k):
+            lv = fac.mesh.expose[k]
+            ov = fac.mesh.agent_approval(k)
+            return f"{k} {ov[0]} ({ov[1]})" if ov else f"{k} {fac.mesh.limit(lv, 'approval')[0]} (limits.{lv}.approval)"
+        part("agent approval", True, "; ".join(eff(k) for k, lv in fac.mesh.expose.items() if lv != "local")
+             + " (an agent's own approval in mesh.yml expose replaces its level's for what other nodes send it)", needed=False)
     for p_ in http_parts(fac):
         part(*p_)
     try:
@@ -383,6 +390,9 @@ def cmd_explain(a) -> int:
         else:
             out.update({"handle": x, "node": m.node_id, "exposure": m.exposure(x),
                         "id": f"spiffe://{m.domain or m.home_domain}/node/{m.node_id}/agent/{x}"})
+            ov = m.agent_approval(x)
+            if ov:
+                out["agent approval"] = f"{ov[0]} ({ov[1]}): " + APPROVAL_TEXT[ov[0]] + "; replaces the level's for what other nodes send this agent"
     if out.get("level") in mesh_mod.LEVELS:
         mode, src = m.limit(out["level"], "approval")
         out["approval"] = f"{mode} ({src}): " + APPROVAL_TEXT[mode]

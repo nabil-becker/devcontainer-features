@@ -271,7 +271,7 @@ trust:                           # SPIFFE trust domain -> level; a domain not li
   corp.example: private
 expose:                          # handle or full SPIFFE ID -> the widest level it may be reached from
   "*": local                     # the default: an agent opts outward, never inward
-  triage: private
+  triage: private                # or { level: private, approval: none }: this agent's own approval (see Approval)
 limits:                          # per level: hops, budget, rate, copy, svid_ttl, max_packet
   private:
     hops: 4
@@ -698,6 +698,33 @@ limits:
   private:
     approval: every-message
 ```
+
+**One agent, its own approval (0.9.3).** In `expose`, an agent's entry is a level (`support: private`, as before) or a map
+`{level, approval}`, with `approval` one of the four values above. The receiving node applies it to what other nodes send
+**that agent**; every other agent keeps its level's setting, and so do held messages, `mail`, the notices, `approve` and `deny`.
+
+```yaml
+limits:
+  private:
+    approval: every-message
+expose:
+  "*": local
+  support: { level: private, approval: none }   # locked down (read-only, backlog only: the agent's own settings)
+```
+
+- **Both ways.** An agent may relax (`none` under a level that asks) or tighten (`every-message` under a level that does not):
+  tightening is harmless, so it is allowed. The key is on the agent's entry (a handle, a full SPIFFE ID, or `"*"`), and
+  `check` refuses an unknown value, an unknown key, an `approval` on a `local` entry (nothing from another node reaches it),
+  and **`approval: none` at `public`**: a public caller is a stranger, so only an agent exposed `private` may skip approval.
+- **Scope.** It applies to messages that cross from another node. An HTTP client's approval is still the HTTP level's
+  (`approval_gate`), whatever agent it addresses. A message with two local recipients is held for the one whose approval
+  asks and delivered to the one whose approval does not.
+- **Seen.** `facilitator check` lists each exposed agent's effective approval and its source (`support none (mesh.yml
+  expose.support)`, or `limits.<level>.approval` when it sets none), `facilitator explain <handle>` the same for one.
+- **Audit.** A message an override lets through where the level would have held it is an audit entry `message-no-approval`
+  (the message, the agent, the entry that set it, the level's mode that would have applied); `facilitator verify` prints
+  `no approval: agent override, <handle>` under it, so the record says why it was not held. Only the entries the node saw
+  arrive are recorded: an override added later does not rewrite what was already delivered.
 
 - **Held, in the record.** The message is written (a replica holds it like any other) and the receiving node's facilitator
   adds a signed notice `approval` to the conversation ("held at <node>: a person there must approve ...") that the sender's
