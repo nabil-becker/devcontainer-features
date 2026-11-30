@@ -118,6 +118,7 @@ tasks:
       - task: test:common-unit
       - task: test:go-task-unit
       - task: test:devhost
+      - task: test:ci-select
       - task: test:git-unit
       - task: test:bootstrap
       - task: test:shutdown
@@ -436,6 +437,14 @@ tasks:
     desc: 'Pester tests of the Windows host launcher (bootstrap/host/DevcontainerCli.psm1) and of bootstrap/bootstrap.ps1 (vendoring folder, BOOTSTRAP_DIR, git-ignore, Taskfile template, old form): the build lock that serialises devcontainer up/build across repositories (its holder and waiter files, skipped with BuildKit build contexts), the engine wait before the subcommands that need the engine (DEVCONTAINER_ENGINE_WAIT) and the engine''s own error after a failed up, the stop check, HOST_TYPE resolution and the DCF_HOST_* variables (evidence mocked), the cloud-folder login (relay, busy port, timeout, --workstation-rclone; stub devcontainer and docker, so those run where bash runs), and the OpenBao key file (the unlock step after up, silent unless keyfile mode; the key file on stdin only, never in the engine''s arguments or environment, nothing in the temp folder; the agent guard; create, rotate, export, import, forget; DPAPI mocked off Windows, its round trip only on Windows; the bash launcher''s refusal). Needs pwsh with Pester 5 or later (Install-Module Pester -Scope CurrentUser); runs on any host, so it is part of lint.'
     cmds:
       - pwsh -NoLogo -NoProfile -Command "Import-Module Pester -MinimumVersion 5.0; Invoke-Pester -Path '{{.ROOT_DIR}}/test/bootstrap' -Output Detailed -CI"
+
+  test:ci-select:
+    desc: 'Unit tests of the CI Feature selection (.github/scripts/changed_features.py, which Features test.yaml tests for a change) over example diffs: docs only none, one Feature, its dependents, a component to the Features that vendor it, shared plumbing all, an unknown base all; stdlib only; part of lint.'
+    cmds:
+      - cmd: python -m unittest discover -s test/ci/python -q
+        platforms: [windows]
+      - cmd: python3 -m unittest discover -s test/ci/python -q
+        platforms: [linux, darwin]
 
   test:devhost:
     desc: 'Unit tests of the devhost Feature''s (local-features/devhost) Python tooling (session cost, guards, verify, adr, init, briefing), stdlib only, against temp repos; runs on any host with python3 and git, so it is part of lint.'
