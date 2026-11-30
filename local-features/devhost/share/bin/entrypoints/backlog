@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# devhost-backlog: runs the devhost's backlog.py (installed under /usr/local/share/devhost).
+exec python3 /usr/local/share/devhost/python/backlog.py "$@"

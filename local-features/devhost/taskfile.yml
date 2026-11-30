@@ -105,6 +105,34 @@ tasks:
     cmds:
       - devhost-adr {{.CLI_ARGS}}
 
+  backlog:list:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'List the open backlog items (TODO.md, in DEVHOST_RECORDS_DIR when set), one per line; an optional filter after --, a word the item holds, e.g. task devhost:backlog:list -- facilitator.'
+    silent: true
+    cmds:
+      - devhost-backlog list {{.CLI_ARGS}}
+
+  backlog:add:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Append one well-formed item to the backlog and say "Added <date>.": task devhost:backlog:add -- <id> "<title>" [owner] ["<body>"]; refuses (exit 2) a duplicate id or one that is not lower-case kebab-case, and text with a line break or a bold marker.'
+    silent: true
+    cmds:
+      - devhost-backlog add {{.CLI_ARGS}}
+
+  backlog:tick:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Tick an item: [ ] becomes [x] and " Done <date>[: outcome]." is appended, nothing else changes: task devhost:backlog:tick -- <id> ["<outcome>"]; refuses an unknown or already ticked id.'
+    silent: true
+    cmds:
+      - devhost-backlog tick {{.CLI_ARGS}}
+
+  backlog:amend:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Change an existing item the way the backlog allows: append an amend-<id> item saying what changes (the item itself is never rewritten): task devhost:backlog:amend -- <id> "<what changes>".'
+    silent: true
+    cmds:
+      - devhost-backlog amend {{.CLI_ARGS}}
+
   verify:
     dir: '{{.USER_WORKING_DIR}}'
     desc: 'Run the repository checks the way of working relies on: the ledger append-only, no forbidden word or redacted name in what is committed, the records in shape.'

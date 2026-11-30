@@ -1566,3 +1566,8 @@ type = "mechanism"
 term = "Gated agent"
 summary = "A mesh agent on a tested prompt that answers read-only requests, forwards state changes to @host and refuses secrets."
 
+
+[support-agent]
+type = "mechanism"
+term = "Support agent"
+summary = "The only participant this repository's devhost exposes to the mesh: a resident Haiku session that may only read files and run the backlog tasks."

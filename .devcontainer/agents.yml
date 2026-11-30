@@ -11,3 +11,21 @@ agents:
     folder: .
     args: [--remote-control]
     default: true          # task dc:agent with no name starts it
+
+  # The support agent: the one agent this node exposes through the facilitator hub (mesh.template.yml:
+  # expose support: private, behind gate A, limits.private.approval: every-message). A background
+  # Claude Code on Haiku that may only read files and manage the backlog through `task backlog:*`;
+  # dontAsk refuses every other tool (its three facilitator tools are allowed by name; not say, so it
+  # answers and never begins a conversation). Its persona and loop are in support-prompt.txt. Until the participant
+  # component wires a started participant (backlog agents-facilitator-wiring; participant 1.5.0), wire it
+  # by hand: `facilitator register --all`, `claude mcp add --scope user facilitator -- facilitator mcp`
+  # once, and start it with FACILITATOR_HANDLE=support FACILITATOR_TOKEN="$(cat $FACILITATOR_HOME/tokens/support)"
+  # in its environment and the first message "go: call the facilitator receive tool now" (`prompt:` is
+  # ignored with a warning by older components: pass --append-system-prompt-file .devcontainer/support-prompt.txt).
+  - name: support
+    cli: claude
+    kind: resident
+    folder: .
+    prompt: .devcontainer/support-prompt.txt
+    registry-skills: off     # it needs no skills, and an agent-owned skills folder must be trusted by hand once
+    args: [--model, haiku, --permission-mode, dontAsk, --allowedTools, "Read,Grep,Glob,Bash(task backlog:list*),Bash(task backlog:add*),Bash(task backlog:tick*),Bash(task backlog:amend*),mcp__facilitator__receive,mcp__facilitator__reply,mcp__facilitator__who"]
