@@ -54,6 +54,14 @@
 #   agent-adapter-claude list       name<TAB>session id<TAB>state<TAB>folder, newest first
 #   agent-adapter-claude supports   the verbs above, one per line
 # Exit: 0 done, 1 failed, 2 bad use, 3 not supported.
+# The facilitator wiring and the prompt (1.15.1, participant 1.5.0; backlog agents-facilitator-wiring):
+# AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN (set only when the facilitator is installed and the
+# agent registered, never when it opted out) put FACILITATOR_HANDLE and FACILITATOR_TOKEN in the environment
+# of the claude process (the session's, and so its facilitator MCP server's) and nowhere else, and make the
+# shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator mcp`, no handle or token in
+# it; an entry already there is left alone). AGENT_FACILITATOR_LOOP=1 (a resident) gives a fresh start the
+# first message "go", so it calls receive by itself; a wake stays bare. AGENT_PROMPT_FILE is added as
+# --append-system-prompt-file at a fresh start (a wake keeps what Claude Code saved).
 # AGENT_MODEL (1.13.0): start-bg, new and resume run with --model <it>, in place of any --model in the
 # args (the component registry's agent definition wins, handed over by the participant component);
 # wake stays bare.
@@ -970,7 +978,7 @@ start_fresh() {
   LEFT=("$@")
   note "$NAME: $why; started fresh."
   STARTED_AS="$SNAME"
-  (cd "$FOLDER" && claude --bg --name "$SNAME" ${WARGS[@]+"${WARGS[@]}"} </dev/null >&2) || die 1 "$NAME: $why, and 'claude --bg' failed."
+  (cd "$FOLDER" && claude --bg --name "$SNAME" ${WARGS[@]+"${WARGS[@]}"} ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} </dev/null >&2) || die 1 "$NAME: $why, and 'claude --bg' failed."
   WR_SID=''
   wait_running "$before"
   trace "fresh: $why" "${1:-}" "$WR_SID"
@@ -1422,6 +1430,57 @@ if [ -n "${AGENT_MODEL-}" ]; then
     fi ;;
   esac
 fi
+# (1.15.1) the prompt file and the facilitator wiring (see the header). The handle and the token leave
+# this process's variables for the claude process's environment only; the first message is added after
+# the agent's args at a fresh background start (a positional prompt must come last).
+FAC_HANDLE="${AGENT_FACILITATOR_HANDLE-}" FAC_TOKEN="${AGENT_FACILITATOR_TOKEN-}"
+FAC_LOOP="${AGENT_FACILITATOR_LOOP-}" PROMPT_FILE="${AGENT_PROMPT_FILE-}"
+unset AGENT_FACILITATOR_HANDLE AGENT_FACILITATOR_TOKEN AGENT_FACILITATOR_LOOP AGENT_PROMPT_FILE
+FIRST_MSG=()
+# has_prompt <args...>: 0 when the args end with a positional prompt (the CLI starts the session with it),
+# so the adapter sends no first message of its own. A word after a flag that takes a value is that value
+# (--model, --permission-mode, --name, ...), words after a variadic flag (--allowedTools, --add-dir, ...)
+# are its values, `--flag=value` stands alone, everything after `--` is positional; an unknown flag
+# followed by a word counts that word as its value (the doubtful case sends the first message).
+has_prompt() {
+  local a st=none found=''
+  for a in "$@"; do
+    case "$st" in
+      dd) found=1; continue ;;
+      value) st=none; continue ;;
+    esac
+    case "$a" in
+      --) st="dd" ;;
+      --model | --permission-mode | --name | -n | --agent | --settings | --append-system-prompt | --append-system-prompt-file | --system-prompt | --system-prompt-file | --session-id | --effort | --output-format | --input-format | --max-turns | --resume | -r | --fallback-model | --setting-sources | --plugin-dir | --prompt-suggestions) st=value ;;
+      --allowedTools | --allowed-tools | --disallowedTools | --disallowed-tools | --add-dir | --mcp-config | --tools | --betas | --agents) st=many ;;
+      -*) st=none ;;
+      *) [ "$st" = many ] || found=1 ;;
+    esac
+  done
+  [ -n "$found" ]
+}
+if [ -n "$FAC_HANDLE" ] && [ -n "$FAC_TOKEN" ]; then
+  case "$verb" in start-bg | wake | attach | resume | new)
+    export FACILITATOR_HANDLE="$FAC_HANDLE" FACILITATOR_TOKEN="$FAC_TOKEN" ;;
+  esac
+  case "$verb" in start-bg | new | resume | wake)
+    if [ "$(claude mcp get facilitator </dev/null 2>&1 | head -n 1 | cut -c1-12)" = "No MCP serve" ]; then
+      if (cd "$FOLDER" && claude mcp add --scope user facilitator -- facilitator mcp </dev/null >/dev/null 2>&1); then
+        note "$NAME: made the shared facilitator MCP entry (user scope; it names no handle or token)."
+      else
+        note "$NAME: could not make the facilitator MCP entry (claude mcp add --scope user facilitator -- facilitator mcp); it starts without it."
+      fi
+    fi ;;
+  esac
+  case "$verb" in start-bg | wake) [ -z "$FAC_LOOP" ] || has_prompt "$@" || FIRST_MSG=("go: call the facilitator receive tool now and keep to your loop.") ;; esac
+fi
+unset FAC_TOKEN
+if [ -n "$PROMPT_FILE" ]; then
+  case "$verb" in start-bg | wake | attach | resume | new)
+    has_sp=''; for a in "$@"; do case "$a" in --append-system-prompt-file | --append-system-prompt-file=*) has_sp=1 ;; esac; done
+    [ -n "$has_sp" ] || set -- "$@" --append-system-prompt-file "$PROMPT_FILE" ;;
+  esac
+fi
 # (1.14.0, ADR-0074) the agent's own registry skills: every session of it the adapter starts gets
 # --add-dir <its folder>, last (the flag takes several folders), once; a wake or attach compares it
 # with the options Claude Code saved, as for any argument
@@ -1482,7 +1541,7 @@ case "$verb" in
       fi
     fi
     STARTED_AS="$SNAME"
-    (cd "$FOLDER" && claude --bg --name "$SNAME" "$@" </dev/null >&2) || die 1 "$NAME: 'claude --bg' failed (a folder never trusted fails with 'Workspace not trusted': run claude there once and accept)."
+    (cd "$FOLDER" && claude --bg --name "$SNAME" "$@" ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} </dev/null >&2) || die 1 "$NAME: 'claude --bg' failed (a folder never trusted fails with 'Workspace not trusted': run claude there once and accept)."
     WR_SID=''
     wait_running "$before"
     trace started "" "$WR_SID" ;;

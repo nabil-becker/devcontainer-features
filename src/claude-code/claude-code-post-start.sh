@@ -12,5 +12,5 @@ agents_share="${AGENTS_SHARE_DIR:-/usr/local/share/agents-feature}"
 [ -f "$share/participants" ] || exit 0
 [ ! -f "$agents_share/version" ] || exit 0
 command -v agents >/dev/null 2>&1 || { echo "claude-code-post-start: participants is on but the agents command is missing; rebuild" >&2; exit 0; }
-agents up --post-start || true
+agents up --post-start --await-facilitator || true
 exit 0

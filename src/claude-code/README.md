@@ -81,6 +81,19 @@ page exists.
   container's environment (`containerEnv`) or in `.devcontainer/.env`. Keeping both Features for a
   while is fine: one copy is installed, and `task agents:version` and `task agents:check` print one
   line, `deprecated: use claude-code participants: true`, until the `agents` line goes.
+- **Connected to the facilitator at start (1.15.1, participant 1.5.0).** When `facilitator` is on the PATH
+  and the agent is registered (`facilitator register`, so `tokens/<name>` exists), `agents start|up` of
+  the agent makes the one shared MCP entry (`claude mcp add --scope user facilitator -- facilitator mcp`,
+  once, no handle or token in it) and starts Claude Code with `FACILITATOR_HANDLE=<name>` and
+  `FACILITATOR_TOKEN=<its token>` in its process environment, never on a command line or in a file. A
+  `resident` agent also gets the first message "go: call the facilitator receive tool now ...", so it
+  starts its receive loop itself; a wake stays bare (see "Don't wake a resident session with flags"), so a
+  woken conversation continues where it was. `facilitator: false` in the agent's list entry opts it out.
+  A token older than the container start (the facilitator's post-start makes them again, maybe after this
+  Feature's) is never used: the resident is started by a short-lived background watcher once it is fresh.
+  When `args` already end with a positional prompt no first message is sent.
+  `prompt: <repo-relative file>` is added to the system prompt (`--append-system-prompt-file`) at a fresh
+  start: the place for the agent's persona and its loop rules.
 
 Off (the default), nothing of the component is installed and the post-start hook prints nothing.
 
@@ -590,6 +603,31 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 ## Changes
 
+### [1.15.1] - 2026-11-30
+
+This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).
+
+#### Added
+
+- **A participant's start wires it to the facilitator** (participant component 1.5.0, backlog
+  `agents-facilitator-wiring`). `agent-adapter-claude` takes `AGENT_FACILITATOR_HANDLE` and
+  `AGENT_FACILITATOR_TOKEN` (set by `agents` only when the facilitator is installed and the agent is
+  registered): it makes the shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator
+  mcp`, no handle or token in it; an entry already there is left alone) and starts or wakes `claude` with
+  `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in its process environment only. For a resident
+  (`AGENT_FACILITATOR_LOOP=1`) a fresh background start gets the first message "go: call the facilitator
+  receive tool now ...", so it begins the loop by itself; a wake stays bare (a woken conversation continues
+  where it was; one that was waiting in `receive` needs a message from a person to start the loop again).
+- **Start order:** `claude-code-post-start` runs `agents up --post-start --await-facilitator`: a resident
+  whose facilitator token is older than the container start (the facilitator's post-start has not run yet) is
+  held back and started by a short-lived background watcher once the token is fresh.
+- **A starting prompt in the args:** when a resident's `args` already end with a positional prompt, the adapter
+  sends no first message of its own.
+- **`prompt:`** (`AGENT_PROMPT_FILE`): the file is passed as `--append-system-prompt-file` at a fresh start,
+  unless the agent's `args` already name one.
+- Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an
+  agent out with `facilitator: false` in its list entry.
+
 ### [1.14.2] - 2026-11-24
 
 #### Changed
@@ -611,35 +649,6 @@ the CLI) contend for `.claude.json.lock`; run one.
   `skills/<name>/checklist.md` then reaches Claude Code). A template that does not render fails
   the hand-over before the verb runs: the skills already in place stay. The verb itself is
   unchanged; nothing to do.
-
-### [1.14.0] - 2026-11-21
-
-#### Added
-
-- **Each agent its own registry skills** (ADR-0074, backlog `agent-skills-folders`). The adapter's
-  `skills` verb keeps every agent's resolved view and splits it at each hand-over: the skills every
-  agent's view has alike stay in the personal folder, `$CLAUDE_CONFIG_DIR/skills`; the rest go to
-  the agent's own folder, `$CLAUDE_CONFIG_DIR/registry-agents/<name>.<sum>/registry/.claude/skills`,
-  which `start-bg`, `new` and `resume` pass to Claude Code with `--add-dir` (last, once). Agents
-  with different `registry-path`s no longer overwrite each other's skills; one login and one Claude
-  Code state serve them all. When a project skill of the same name exists, it wins in that agent's
-  sessions and the registry's runs as `/registry:<name>` (said at the hand-over).
-- `COMPONENT_REGISTRY_FORGET=1` (`dcf-registry forget`) drops an agent's own folder; an agent whose
-  folder no longer exists is dropped at any hand-over.
-- **You see what it does:** each start that adds the flag prints one line,
-  `<agent>: registry skills: <n> shared, <m> own -> --add-dir <folder>`; the new read-only verb
-  `skills-show <name> <folder>` (in `supports`) gives the agent's own folder and skills, which
-  `agents check` and `dcf-registry handovers --skills` print.
-- Namespaced skills (component-registry 1.7.0, folder name `<namespace>--<name>`) are split, shown and
-  checked for clashes by that folder name like any other skill.
-- **You can override it:** `COMPONENT_REGISTRY_SKILLS_MODE` (`split`, `shared`, `off`), set by the
-  agents list's `registry-skills` or the container default of the same name. `shared` is the 1.12.0
-  behaviour (whole view personal, no flag); `off` drops the agent's folder. An `--add-dir` to the
-  agent's folder already in its args is never added twice; one to another folder is kept.
-
-Nothing to do where every agent shares one who-you-are path: everything stays personal, and the
-added directory is empty. A background session started before this version lacks the flag; its
-wake says so, and `/add-dir <folder>` in it (the line names the folder) reads its own skills.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/claude-code/CHANGELOG.md).
 

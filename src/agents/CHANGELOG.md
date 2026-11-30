@@ -8,6 +8,17 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 2.1.1 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
+## [2.7.1] - 2026-11-30
+
+This change was first numbered 2.7.0; ghcr already serves a 2.7.0 published by `nabil-becker/the-stockroom`, so it is 2.7.1 (ADR 0089).
+
+### Added
+
+- The participant component 1.5.0 (shared with `claude-code` `participants: true`): starting an agent
+  wires it to the facilitator when that is installed and the agent registered, and the list takes the
+  keys `prompt:` and `facilitator: false` (see the component's changelog). This Feature stays deprecated;
+  nothing to do.
+
 ## [2.6.0] - 2026-11-21
 
 ### Changed
