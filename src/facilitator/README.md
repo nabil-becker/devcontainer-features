@@ -18,7 +18,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.0). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.0 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.1). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.1 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -416,6 +416,26 @@ tier; `facilitator node issuer migrate` moves a built-in hub onto it later witho
 From then on an agent mentions another node's agent like any other (`@b1`); `verify` passes on every node that
 holds the conversation and names each remote signer's SPIFFE ID and level.
 
+**A spoke that was off past its certificate's life** (a laptop or a workstation off for days; the certificate lasts `svid_ttl`, 24 h
+by default, and renews at half life over the link, which needs a valid certificate) is stranded by nothing but the person's
+token: run `facilitator node invite` on the hub and `facilitator node join --token <token>` on the spoke, **the same command
+as the first join**. The hub knows the node id, so it issues a new certificate for it (a new serial, a `rejoined` time and a count
+in the roster, a signed `node-rejoined` entry in the audit register) and keeps its card and what it signed. The token, single use
+and made by a person, is the consent. If the key in the request is not the one of the first join (a spoke whose volume was lost),
+the hub still issues, because the token is the authority, and says so plainly: the roster's `rejoin_key` and the audit entry read
+"a new key" (or "same key"; "key of the first join not recorded" for a node that joined before 0.9.1). A **revoked** node is refused
+as before. On the spoke nothing needs clearing: `mesh.yml`, the key and the certificate are overwritten. `facilitator check` on a
+spoke whose certificate expired says this. A workstation that sleeps for days can lengthen the lifetime instead, on the hub:
+`limits.private.svid_ttl: 7d` (the longest allowed; it renews at half life, 3.5 days), the price being that a revoked spoke's link
+may form for up to 7 days (see Revoke).
+
+```yaml
+# the hub's mesh.yml, for spokes on workstations that are off for days
+limits:
+  private:
+    svid_ttl: 7d
+```
+
 **Revoke** a spoke on the hub: `facilitator node revoke <node>` (asks to confirm). Its certificate is not renewed and
 expires within `svid_ttl` (24 h); lock two refuses it on the hub at once and on every spoke at its next roster
 (within 30 s); its card is kept, marked, so what it signed before stays readable. SLIM itself does not check
@@ -535,7 +555,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.0). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.0 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.1). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.1 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -672,7 +692,7 @@ Settings, all in `mesh.yml` (a setting here is in the NOTES by the standard; `fa
 | `node.public.domain`, `node.public.join` | A hub or peer that issues a **public domain**: its own CA for it, certificates of `limits.public.svid_ttl` (1 h), issued only after a person approves. `join` is the **separate** public join endpoint (join requests, no token; refused if equal to `node.join`). Needs a `public` entry in `node.listen`. |
 | `node.listen.public` | The separate public SLIM listener: its CA bundle holds the public domains only, and it presents a certificate of the public domain (SP1). |
 | `limits.public.copy` | Only `addressed` (the default); `full` and `member` are refused at public. |
-| `limits.<level>.svid_ttl` | 1 minute to 7 days now (a test shortens it). |
+| `limits.<level>.svid_ttl` | 1 minute to 7 days (a test shortens it; a hub's workstation spokes may lengthen it at `private`). Issuance and renewal (at half life) both follow it; `check` shows it. |
 | `node.directory.peering` | Refused beside a public domain in `trust` (the libp2p port would admit any dialer, R3). |
 
 ### Peer to peer
@@ -1438,12 +1458,16 @@ the Directory's data) is kept. A new AGNTCY or CPython version is a new bundle (
 `release-bundle` and pinned in `digests.txt`. 0.x: the MCP tools, the packet fields and the CLI verbs may still
 change before 1.0.
 
+**From 0.9.0 to 0.9.1:** rebuild the container (a hub: its image). Nothing to change. New: `node join --token` for a node the hub already
+knows (a spoke whose certificate expired), the audit event `node-rejoined` (a 0.9.0 verifier flags an entry it does not know), the
+roster's `fp`, `rejoined`, `rejoins` and `rejoin_key`, `check`'s hint and its `svid_ttl`. The default lifetime stays 24 h. The bundle is
+0.9.1 (unreleased: until `release-bundle` runs and `digests.txt` pins it, the Feature builds it from its own source).
+
 **From 0.8.0 to 0.9.0:** rebuild the container. Nothing changes unless `mesh.yml` sets `limits.<level>.approval` to the new
 `every-message` or `per-conversation` (a node that does not is exactly 0.8.0's). New: those two values, `mail` and the turn hook
 line for held messages, `facilitator approve` and `deny` and the person's MCP tool `deny`, the audit events `message-approved` and
 `message-denied`, `check`'s approval row. A 0.8.0 node that meets a 0.9.0 node's `approved` or `denied` notice reads it as it
-read the HTTP ones (the codes exist since 0.5.0). The bundle is 0.9.0 (unreleased: until `release-bundle` runs and `digests.txt` pins
-it, the Feature builds it from its own source).
+read the HTTP ones (the codes exist since 0.5.0). The bundle is 0.9.0.
 
 **From 0.6.0 to 0.7.0:** rebuild the container (the Feature, and the node image). Nothing changes for a node that is not a
 hub, and a hub with `node.issuer.openbao` keeps its OpenBao PKI. A hub with **no** `openbao` (it had a single built-in CA
@@ -1500,6 +1524,32 @@ two spokes) and
 CLI for real, and a leaf client otherwise; `test_http.py` and `test_http_endpoint.py` are its unit tests).
 
 ## Changes
+
+### [0.9.1] - 2026-11-30
+
+A spoke that was off for more than its certificate's life (24 h by default) can join again. Rebuild the container (a hub: its
+image). Nothing to change; the default lifetime is unchanged.
+
+#### Fixed
+
+- **A stranded spoke.** A spoke's certificate renews at half life over the link to the hub, and the link needs a valid
+  certificate; a spoke off for days could not renew, and `node join --token` was refused with 409 "has joined already". Now a
+  **known, non-revoked** node joins again with a fresh single-use token (the person's `node invite` is the consent): the hub issues
+  a new certificate for the same node id, updates its roster entry (new serial, `rejoined`, `rejoins`, and `rejoin_key`: "same
+  key", "a new key" or "key of the first join not recorded"), writes a signed `node-rejoined` audit entry and keeps the card. A
+  new key is allowed and recorded plainly. A revoked node is still refused (403); a used token is still refused.
+  On the spoke the same `facilitator node join --token <token>` overwrites its certificate; nothing is cleared by hand.
+
+#### Changed
+
+- `facilitator check` on a spoke with an expired certificate says what to do (`facilitator node invite` on the hub,
+  `facilitator node join --token <token>` here), and shows the level's `svid_ttl` beside the time left.
+- `limits.private.svid_ttl` up to `7d` is documented as the option for workstations that are off for days (NOTES, "A spoke that
+  was off past its certificate's life"); issuance and renewal at half life already followed it. The default stays 24 h.
+
+#### Added
+
+- The audit event `node-rejoined`.
 
 ### [0.9.0] - 2026-11-25
 
@@ -1587,42 +1637,6 @@ Python dependency: the bundle already carries PyJWT and `cryptography` (the `mcp
 - `facilitator.http.issuers` is no longer refused; a bare list of URLs is refused by name (an entry needs a `name`).
 - `bundleVersion` defaults to `0.8.0`: the Feature installs the published node bundle `facilitator-bundle-v0.8.0`
   (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
-
-### [0.7.0] - 2026-11-24
-
-The hub on Kubernetes (slice hub-on-kubernetes of the facilitator-node proposal; rulings K2 to K5, ADR-0078). Nothing changes for a
-node that is not a hub, and a hub with `node.issuer.openbao` keeps its OpenBao PKI. Rebuild the container.
-
-#### Added
-
-- **A built-in issuer for a hub** (K3, K4): with no `node.issuer.openbao` a hub issues its domain's certificates itself and
-  needs no unseal. It keeps a root CA and an issuing CA (ed25519, constrained to `DNS:<domain>` and the hub's own name: SLIM
-  refuses a URI constraint), signs 24 h leaves with the issuing CA, and backs its roster up to `mesh/roster.backup.json` in its
-  own volume. A hub made by 0.6.0 keeps its single CA.
-- **`facilitator node issuer export-root --out <new file>`** (a person's act, refused inside an agent's job): the root's key
-  and certificate to a new file (mode 600) and the root key removed from the volume; the hub keeps issuing and no spoke changes
-  anything. **`facilitator node issuer migrate`** (a person's act) moves a built-in hub onto an OpenBao PKI **keeping the
-  same CA**, so no spoke joins again (it imports the issuing CA, makes the node role, checks a certificate OpenBao signs chains
-  to the spokes' bundle, backs the roster up into OpenBao, then removes the key). **`node issuer status`** (read only). New task
-  `facilitator:node-issuer`.
-- **The ssh-agent tier** (K5): `node.issuer.ssh_agent: {socket, key}`. The agent's ed25519 key is the CA, matched by its SHA256
-  fingerprint (never the first key; RSA, ECDSA and FIDO keys are refused by name), and no CA key file exists; each leaf is one
-  signing round trip. With the agent gone issuing and renewing stop with `ssh-agent unreachable at <socket>` and existing
-  certificates stay valid. Order of the tiers: OpenBao when configured, else the ssh-agent, else the file.
-- **`facilitator check`** names the issuer tier and **warns** (without failing) when the CA key is a file (the last resort) and
-  when the agent holds other keys; `node restore-roster` reads the volume's backup for a built-in hub.
-- **The hub on Kubernetes**: a kustomize base in `bundles/facilitator/k8s` (a StatefulSet with a volume claim, uid 10001, a
-  read-only root filesystem, no capabilities; `mesh.yml` in a ConfigMap; a Service for SLIM 46358 and the join endpoint 46359 and
-  nothing else), an overlay for Rancher Desktop (a LoadBalancer; the hub's name in the certificate is the name spokes map to the
-  machine with `--add-host=<name>:host-gateway`) and an overlay with the CA key in an ssh-agent container beside the hub.
-  `task bundle:k8s` renders and checks them with kustomize and kubeconform; `task test:facilitator-k8s` runs the hub, spokes and
-  both issuer tiers in a throwaway kind cluster (the Rancher Desktop overlay itself is not run against Rancher Desktop).
-- `bundleVersion` defaults to 0.7.0: the Feature installs the published node bundle `facilitator-bundle-v0.7.0`
-  (amd64 and arm64), pinned by SHA-256 in `digests.txt`. 0.6.0 was not released as a Feature: 0.7.0 carries it.
-
-#### Changed
-
-- A hub's `check` no longer says it needs OpenBao: its issuer "must answer" (the built-in CA always does).
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/facilitator/CHANGELOG.md).
 

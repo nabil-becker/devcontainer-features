@@ -157,7 +157,10 @@ def mesh_parts(fac) -> list[tuple]:
     if st.get("present"):
         left = st["not_after"] - time.time()
         out.append(("certificate", not st["expired"], f"{st['id']} DNS {','.join(st['dns'])}, "
-                    + ("EXPIRED" if st["expired"] else f"{left / 3600:.1f} h left, renewed at half life")))
+                    + (("EXPIRED" + (": it cannot renew (the link needs a valid certificate); run `facilitator node invite` on the hub "
+                                     "and `facilitator node join --token <token>` here" if m.role == "spoke" else ""))
+                       if st["expired"] else f"{left / 3600:.1f} h left, renewed at half life (svid_ttl "
+                       f"{m.limit(m.level_of_domain(dom), 'svid_ttl')[0]})")))
     else:
         try:
             last = (json.loads(store.status_file.read_text()).get("errors") or [""])[-1]
