@@ -1571,3 +1571,8 @@ summary = "A mesh agent on a tested prompt that answers read-only requests, forw
 type = "mechanism"
 term = "Support agent"
 summary = "The only participant this repository's devhost exposes to the mesh: a resident Haiku session that may only read files and run the backlog tasks."
+
+[agent-approval-override]
+type = "mechanism"
+term = "Agent approval override"
+summary = "The approval key in a mesh.yml expose map entry: the receiving node applies it to one agent instead of the level's setting; none is refused at public."
