@@ -2,7 +2,7 @@
   "id": "open-model-agent",
   "version": "0.1.0",
   "name": "Open-model terminal coding agent (opencode)",
-  "description": "A terminal coding agent for open-weight models: installs opencode (https://opencode.ai, MIT) as a release binary at /usr/local/bin/opencode, verified against a pinned or release-page SHA-256, and points it at an OpenAI-compatible endpoint (Ollama, vLLM, LM Studio or a hosted open-model API) through a system-wide config built from the endpoint and model options. The API key is read from an environment variable at run time and never written anywhere. Installs no model runtime and downloads no weights. Works when the image is built by Envbuilder or the devcontainer CLI: nothing depends on the remote user existing at install time.",
+  "description": "A terminal coding agent for open-weight models, with the local runtime to run them: installs opencode (https://opencode.ai, MIT) and Ollama (https://ollama.com, MIT) as release artifacts verified by SHA-256, and points opencode at an OpenAI-compatible endpoint, by default the Ollama server this Feature starts on 127.0.0.1:11434 as the remote user at container start (a postStartCommand, never fatal). Models are never baked into the image: they are pulled at run time into OLLAMA_MODELS, a named volume that survives rebuilds, by a background pull of the configured model at first start (pullOnStart) or by task open-model-agent:pull. localRuntime: false installs no Ollama, for a workspace that points at a remote endpoint (Ollama, vLLM, LM Studio or a hosted API). The API key is read from an environment variable at run time and never written anywhere. Works when the image is built by Envbuilder or the devcontainer CLI: nothing depends on the remote user existing at install time.",
   "documentationURL": "https://github.com/nabil-becker/devcontainer-features/tree/main/src/open-model-agent",
   "licenseURL": "https://github.com/nabil-becker/devcontainer-features/blob/main/LICENSE",
   "options": {
@@ -28,20 +28,45 @@
     },
     "model": {
       "type": "string",
-      "default": "qwen3-coder",
-      "description": "Model name exactly as the endpoint knows it (for Ollama the tag, e.g. 'qwen3-coder'). The agent's default model. Needs tool-calling support. Empty: no default is set and the agent's /models picker is used."
+      "default": "qwen3:4b",
+      "description": "Model name exactly as the endpoint knows it (for the local Ollama the tag). The agent's default model, and what pullOnStart pulls. Needs tool-calling support. The default qwen3:4b is a 2.5 GB download that runs on a CPU-only workspace with about 8 GB of RAM; qwen3:8b (5.2 GB, 16 GB of RAM) is a step up. Empty: no default is set and nothing is pulled."
     },
     "apiKeyEnv": {
       "type": "string",
       "default": "OPEN_MODEL_API_KEY",
       "description": "Name of the environment variable the agent reads the API key from at run time. The key itself never goes in the image or the config. Leave the variable unset for a server that needs no key (a local Ollama); empty here: the config names no key variable."
+    },
+    "localRuntime": {
+      "type": "boolean",
+      "default": true,
+      "description": "Install Ollama and run its server inside the container (127.0.0.1:11434, started at container start as the remote user), so the default endpoint works with no setup. The archive is about 1.7 GB and carries the GPU libraries; a GPU is used only when the container is given one, CPU works out of the box. false: install no Ollama and start nothing, for a workspace that points 'endpoint' at a remote server."
+    },
+    "ollamaVersion": {
+      "type": "string",
+      "default": "latest",
+      "description": "Ollama release to install when localRuntime is true (e.g. '0.40.19', with or without a leading 'v'), or 'latest'. Pin it: a version listed in the Feature's digests.txt needs no checksum lookup; another is checked against the release's own sha256sum.txt."
+    },
+    "pullOnStart": {
+      "type": "boolean",
+      "default": true,
+      "description": "At container start, pull the configured 'model' in the background into the model store when the server is local and the model is missing (a one-time download, logged to ~/.local/state/open-model-agent/pull.log). false: pull it yourself with task open-model-agent:pull. Turn it off before choosing a large model."
     }
   },
   "containerEnv": {
     "OPENCODE_CONFIG": "/usr/local/share/open-model-agent/opencode.json",
-    "OPENCODE_DISABLE_AUTOUPDATE": "true"
+    "OPENCODE_DISABLE_AUTOUPDATE": "true",
+    "OLLAMA_HOST": "127.0.0.1:11434",
+    "OLLAMA_MODELS": "/var/lib/devcontainer-features/open-model-agent/models"
   },
+  "mounts": [
+    {
+      "source": "open-model-agent-models-${devcontainerId}",
+      "target": "/var/lib/devcontainer-features/open-model-agent/models",
+      "type": "volume"
+    }
+  ],
   "postCreateCommand": "open-model-agent-setup",
+  "postStartCommand": "open-model-agent-local start",
   "installsAfter": [
     "ghcr.io/nabil-becker/devcontainer-features/go-task",
     "ghcr.io/devcontainers/features/common-utils"

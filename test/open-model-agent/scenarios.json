@@ -3,7 +3,8 @@
     "image": "mcr.microsoft.com/devcontainers/base:debian",
     "features": {
       "open-model-agent": {
-        "version": "1.19.6"
+        "version": "1.19.6",
+        "localRuntime": false
       }
     },
     "remoteUser": "vscode"
@@ -14,7 +15,8 @@
       "open-model-agent": {
         "endpoint": "https://models.example.invalid/v1",
         "model": "deepseek-coder-v2",
-        "apiKeyEnv": "MY_MODEL_KEY"
+        "apiKeyEnv": "MY_MODEL_KEY",
+        "localRuntime": false
       }
     },
     "remoteUser": "vscode"
@@ -23,8 +25,18 @@
     "image": "mcr.microsoft.com/devcontainers/base:debian",
     "features": {
       "open-model-agent": {
-        "installTaskfile": false
+        "installTaskfile": false,
+        "localRuntime": false
       }
     }
+  },
+  "no_local_runtime": {
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+      "open-model-agent": {
+        "localRuntime": false
+      }
+    },
+    "remoteUser": "vscode"
   }
 }
