@@ -3,6 +3,7 @@
 # DNS names, and needs no unseal. `facilitator node issuer export-root` takes its root key offline later; `node issuer
 # migrate` moves it into an OpenBao without a spoke joining again.
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

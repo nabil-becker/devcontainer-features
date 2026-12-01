@@ -82,12 +82,10 @@ facilitator:
 EOF
 cat >"$repo/.devcontainer/mesh.yml" <<'EOF'
 preset: team
+policies: starter
 expose:
   jester: public
   "*": local
-limits:
-  public:
-    http_receive_wait: 25s
 EOF
 export FACILITATOR_HOME="$tmp/home" FACILITATOR_KEYS=file FACILITATOR_TRANSPORT=poll FACILITATOR_DIRCTL=/nonexistent FACILITATOR_SLIMCTL=/nonexistent
 unset CLAUDECODE DEVHOST_JOB_CHILD FACILITATOR_HANDLE FACILITATOR_TOKEN

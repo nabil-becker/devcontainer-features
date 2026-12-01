@@ -70,8 +70,8 @@ The domain words of the project itself are not here; they live with the project'
 - **Mesh**: the set of facilitator nodes that trust each other. Each node has its own `mesh.yml`, naming
   the SPIFFE trust domains it trusts at each level and one of three presets: solo, team or open
   (ADR-0067; not built yet).
-- **Trust level**: how far a facilitator node trusts a client or peer: local, private or public. A
-  client that arrives over MCP over HTTP is public unless marked trusted (ADR-0067; not built yet).
+- **Trust level**: superseded by **Policy** (facilitator 0.9.4, ADR-0093). It was how far a node
+  trusted a client or peer: local, private or public, ordered by rank.
 - **Node bundle**: the built, checksummed package of one facilitator release for one architecture
   (the application, its venv and own Python interpreter, `dirctl`, `slimctl`); the Feature and the
   server image both install from it, and the option `bundleVersion` picks it (ADR-0067). Not the SPIFFE
@@ -675,3 +675,10 @@ renamed. Each project is a tree growing in its own ground.
   addressed to that agent instead of the level's setting, and the other agents keep the level's. It may
   relax or tighten, is refused as `none` at `public` and on a `local` entry, and a message it lets through
   is audited as `message-no-approval` (facilitator 0.9.3, ADR-0092).
+- **Policy**: a named group of settings a facilitator node defines in its own `mesh.yml` `policies:`
+  (approval, limits, listener, the CA it trusts), such as workstation, intranet or vpn. The mesh is the
+  fact record that joins agents to policies (`expose`); the policy holds the rules. Policies are not
+  ordered: reach is membership, an agent may be exposed through several and a policy may hold many.
+  `local`, no policy, is the one built-in (its settings under `policies.local`). Starter policies are
+  optional data; no `policies:` block means the starter, and `node join` refuses a `mesh.yml` with none.
+  Replaces "trust level" (facilitator 0.9.4, ADR-0093).

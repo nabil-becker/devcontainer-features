@@ -1,6 +1,7 @@
 # The hub of workstation.example with its CA key in an ssh-agent. REPLACE the fingerprint with your CA key's
 # (ssh-keygen -l -E sha256 -f hub-ca.pub): this one holds no key, so the hub reports "does not hold" until you do.
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

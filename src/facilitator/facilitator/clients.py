@@ -3,7 +3,7 @@
 A person creates a static bearer token for a client (`facilitator http token <client>`); the token is printed once
 and kept only as a SHA-256 hash in `http/clients.json` (mode 600, in the state volume). A client has a state:
 
-    enrolled   the token exists and works; the client's first message is held until a person approves (level public)
+    enrolled   the token exists and works; the client's first message is held until a person approves (a stranger policy)
     approved   a person approved it (`facilitator http approve`, or the approve tool of a person's session)
     denied     a person refused it: its token no longer works
     revoked    a person revoked it: its token no longer works, at once
@@ -242,7 +242,7 @@ class Clients:
         return name, c
 
     def approved(self, name: str, ttl_seconds: int, now: float) -> bool:
-        """Whether a person's approval stands: approved, and (ttl > 0) not older than the level's approval_ttl."""
+        """Whether a person's approval stands: approved, and (ttl > 0) not older than the policy's approval_ttl."""
         c = self.get(name)
         if not c or c["status"] != "approved" or not c.get("approved_at"):
             return False

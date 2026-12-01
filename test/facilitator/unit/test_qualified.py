@@ -17,6 +17,7 @@ from facilitator import router  # noqa: E402
 from facilitator.app import FacilitatorError  # noqa: E402
 
 SPOKE = """preset: team
+policies: starter
 role: spoke
 node:
   id: spoke-a
@@ -41,7 +42,7 @@ def card(fac, node: str, handles: list[str]) -> None:
     """An admitted card as the peers part stores it (lock two ran before; here it is written directly)."""
     d = fac.state.home / "mesh" / "cards"
     d.mkdir(parents=True, exist_ok=True)
-    parts = [{"handle": h, "key": ssh_key(), "kind": "agent", "exposure": "private"} for h in handles]
+    parts = [{"handle": h, "key": ssh_key(), "kind": "agent", "exposure": ["private"]} for h in handles]
     (d / f"{node}.json").write_text(json.dumps({"card": {"v": 1, "node": node, "domain": "corp.test",
                                                          "facilitator": ssh_key(), "participants": parts},
                                                 "level": "private"}))

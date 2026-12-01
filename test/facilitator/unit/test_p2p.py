@@ -19,6 +19,7 @@ from facilitator import identity, mesh as mesh_mod, peers  # noqa: E402
 from facilitator.app import FacilitatorError  # noqa: E402
 
 PEER_A = """preset: open
+policies: starter
 role: peer
 node:
   id: node-a
@@ -43,6 +44,7 @@ limits:
 """
 
 PEER_B = """preset: team
+policies: starter
 role: peer
 node:
   id: node-b
@@ -69,22 +71,21 @@ def env_with(text, participants=helpers.PARTICIPANTS):
 def test_peer_open_and_public_parse_and_the_rules_around_them():
     m = m_(PEER_A)
     assert not m.findings, m.findings
-    assert (m.role, m.ceiling, m.public_domain, m.domain) == ("peer", "public", "open.test", "a.mesh.test")
+    assert (m.role, m.preset, m.public_domain, m.domain) == ("peer", "open", "open.test", "a.mesh.test")
     assert m.domains_issued() == ["a.mesh.test", "open.test"] and set(m.listeners()) == {"private", "public"}
     assert any("public join endpoint" in r["what"] for r in m.open_ports())
     assert m.limit("public", "copy")[0] == "addressed" and m.svid_seconds("public") == 120
-    assert m.level_of_domain("open.test") == "public"
+    assert m.policy_of_domain("open.test") == "public"
     # the rules: public under team is above the ceiling; a public listener needs its domain; a peer needs its own domain,
     # private; the Directory never peers beside a public domain; the public join is separate; public copies only addressed
     cases = {
-        "preset: team\nrole: peer\nnode:\n  id: a\n  name: a.t\n  domain: a.t\n  join: 0.0.0.0:1\ntrust:\n  a.t: private\n  o.t: public\n": "above-ceiling",
         PEER_A.replace("  public:\n    domain: open.test\n    join: 0.0.0.0:46361\n", ""): "role-needs",
         PEER_B.replace("  domain: b.mesh.test\n", ""): "role-needs",
         PEER_A.replace("  join: 0.0.0.0:46359\n  public:", "  directory:\n    peering: true\n  join: 0.0.0.0:46359\n  public:"): "role-needs",
         PEER_A.replace("join: 0.0.0.0:46361", "join: 0.0.0.0:46359"): "bad-value",
         PEER_A.replace("limits:\n  public:\n    svid_ttl: 2m\n", "limits:\n  public:\n    copy: full\n"): "bad-value",
         PEER_A.replace("svid_ttl: 2m", "svid_ttl: 10s"): "bad-value",
-        "preset: team\nrole: spoke\nnode:\n  id: s\n  peers:\n    x: a.t:1\n": "role-needs",
+        "preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: s\n  peers:\n    x: a.t:1\n": "role-needs",
     }
     for text, rule in cases.items():
         f = m_(text).findings
@@ -228,7 +229,7 @@ def test_a_known_spoke_joins_again_with_a_fresh_token_and_a_revoked_one_does_not
 
 
 def test_check_tells_a_spoke_with_an_expired_certificate_what_to_do():
-    e = env_with("preset: team\nrole: spoke\nnode:\n  id: s1\n  hub: hub.t:46358\n  hub_name: hub.t\n  hub_node: hub-1\n"
+    e = env_with("preset: team\npolicies: starter\nrole: spoke\nnode:\n  id: s1\n  hub: hub.t:46358\n  hub_name: hub.t\n  hub_node: hub-1\n"
                  "  domain: t\ntrust:\n  t: private\n")
     try:
         from facilitator import cli
@@ -331,15 +332,16 @@ def test_a_public_card_is_checked_by_lock_two_and_shows_the_issuer_alone():
         pst.key("open.test").write_bytes(k.read_bytes())
         pst.cert("open.test").write_text(pub_cert)
         card = identity.make_card(pst, "open.test", "pub-1", "ssh-ed25519 AAAA", [
-            {"handle": "p1", "key": "k1", "kind": "agent", "exposure": "public"}])
+            {"handle": "p1", "key": "k1", "kind": "agent", "exposure": ["public"]}])
         ok, level, why = identity.check_card(card, fac.mesh, {"open.test": st.bundle("open.test")}, set())
         assert ok and level == "public", why
         # it may not list an agent narrower than public; a revoked node, and one whose card is not signed by its key, fail
         bad = identity.make_card(pst, "open.test", "pub-1", "ssh-ed25519 AAAA", [
-            {"handle": "p2", "key": "k2", "kind": "agent", "exposure": "private"}])
-        assert not identity.check_card(bad, fac.mesh, {"open.test": st.bundle("open.test")}, set())[0]
+            {"handle": "p2", "key": "k2", "kind": "agent", "exposure": ["private"]}])
+        # (no reach check on a card any more: the policy names are the sender's, the receiver cannot read them; the sender
+        # shows a receiver only what is exposed through the receiver's policy)
         assert not identity.check_card(card, fac.mesh, {"open.test": st.bundle("open.test")}, {"pub-1"})[0]
-        forged = {**card, "participants": card["participants"] + [{"handle": "x", "key": "k", "kind": "agent", "exposure": "public"}]}
+        forged = {**card, "participants": card["participants"] + [{"handle": "x", "key": "k", "kind": "agent", "exposure": ["public"]}]}
         assert "signature" in identity.check_card(forged, fac.mesh, {"open.test": st.bundle("open.test")}, set())[2]
         # an agent not marked public is not in the card the issuer shows a public node; a public one is (and carries its badge)
         fac.state.set_identity("jester", badge="opaque-badge-token")
@@ -375,7 +377,7 @@ def _fake_public_node(fac, node="pub-1"):
     pub = (pk.with_suffix(".pub")).read_text().split()
     key = f"{pub[0]} {pub[1]}"
     card = {"v": 1, "node": node, "domain": "open.test", "id": f"spiffe://open.test/node/{node}", "cert": "x",
-            "facilitator": key, "participants": [{"handle": "p1", "key": key, "kind": "agent", "exposure": "public"}],
+            "facilitator": key, "participants": [{"handle": "p1", "key": key, "kind": "agent", "exposure": ["public"]}],
             "at": identity.now_utc(), "sig": "x"}
     fac.net.save_card(card, "public")
     return key
@@ -393,7 +395,7 @@ def test_copy_addressed_the_write_rule_the_check_before_sending_and_the_partial_
             fac.new_conversation("domain-expert-one", ["p1.pub-1"])
             raise AssertionError("a local-only agent must not join")
         except FacilitatorError as ex:
-            assert "exposed local" in str(ex) and "so it cannot be in a conversation" in str(ex), ex
+            assert "is not exposed through the policy public" in str(ex) and "so it cannot be in a conversation" in str(ex), ex
     finally:
         e.close()
 
@@ -511,7 +513,7 @@ def test_revoke_cuts_a_public_node_off_and_rotates_the_secret_to_the_nodes_that_
 def test_the_commands_that_decide_are_refused_inside_an_agents_job():
     e = env_with(PEER_A)
     try:
-        for act in (["approve", "r-1"], ["deny", "r-1"], ["revoke", "x", "--yes"], ["secret"], ["invite", "--level", "public"]):
+        for act in (["approve", "r-1"], ["deny", "r-1"], ["revoke", "x", "--yes"], ["secret"], ["invite", "--policy", "public"]):
             r = subprocess.run([sys.executable, "-I", str(helpers.SRC / "bin" / "facilitator"), "node", *act],
                                capture_output=True, text=True, env={**os.environ, "CLAUDECODE": "1"})
             assert r.returncode == 1 and "agent's job" in r.stderr, (act, r.stderr)

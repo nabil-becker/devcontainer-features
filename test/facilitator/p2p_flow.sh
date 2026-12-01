@@ -54,6 +54,9 @@ st=/var/lib/devcontainer-features/facilitator
 for n in a b c pub; do mkdir -p "$tmp/$n"; done
 cat >"$tmp/a/mesh.yml" <<YAML
 preset: open
+policies:
+  include: starter
+  public: {stranger: true, http: true, hops: 2, budget: 10, rate: 3, copy: addressed, approval: first-contact, approval_ttl: 30d, svid_ttl: $ttl, max_packet: 16KiB, http_receive_wait: 25s}
 role: peer
 node:
   id: node-a
@@ -72,16 +75,14 @@ trust:
 expose:
   "*": local
   a1: private
-  pa: public
+  pa: [private, public]      # the person talks to the peers (private) and to the public node: exposed through both (membership, no order)
   j1: public
   j2: public
-limits:
-  public:
-    svid_ttl: $ttl
 YAML
 for n in b c; do
   cat >"$tmp/$n/mesh.yml" <<YAML
 preset: team
+policies: starter
 role: peer
 node:
   id: node-$n
@@ -100,6 +101,7 @@ YAML
 done
 cat >"$tmp/pub/mesh.yml" <<'YAML'
 preset: open
+policies: starter
 node:
   id: pub-1
 expose:
@@ -180,7 +182,7 @@ for n in a b c; do
 done
 
 # ---------------------------------------------------------------- the public node: a key, then a person's approval
-info="$(fx a node invite --level public 2>/dev/null)"
+info="$(fx a node invite --policy public 2>/dev/null)"
 docker exec -i "$p-pub" sh -c 'cat >/tmp/info.json' <<<"$info"
 wait_for 15 docker exec "$p-pub" bash -c 'exec 3<>/dev/tcp/a.mesh.test/46361' || true
 if out="$(fx pub node request /tmp/info.json 2>&1)"; then ok "pub-1 sent its key: ${out#facilitator: }"; else no "node request: $out"; fi

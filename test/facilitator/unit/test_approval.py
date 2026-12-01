@@ -20,6 +20,7 @@ from facilitator.app import FacilitatorError, HELD_DAYS, Session  # noqa: E402
 from registerengine import adapters  # noqa: E402
 
 TEAM = """preset: team
+policies: starter
 role: peer
 node:
   id: node-a
@@ -59,7 +60,7 @@ class Remote:
         self.key, self.path = newkey("agent")             # p1's
         fkey, self.fpath = newkey("facilitator")          # its node's facilitator's: the anchor of the routes it writes
         card = {"v": 1, "node": node, "domain": "a.mesh.test", "id": f"spiffe://a.mesh.test/node/{node}", "cert": "x",
-                "facilitator": fkey, "participants": [{"handle": "p1", "key": self.key, "kind": "agent", "exposure": level}],
+                "facilitator": fkey, "participants": [{"handle": "p1", "key": self.key, "kind": "agent", "exposure": [level]}],
                 "at": identity.now_utc(), "sig": "x"}
         fac.net.save_card(card, level)
 
@@ -120,14 +121,14 @@ def test_first_contact_is_enforced_for_another_nodes_agent_at_private_too():
 def test_the_new_values_parse_at_private_and_public_and_are_refused_at_local():
     for v in ("every-message", "per-conversation", "first-contact", "none"):
         for lv in ("private", "public"):
-            m = mesh_mod.parse(f"preset: open\nlimits:\n  {lv}:\n    approval: {v}\n", Path("mesh.yml"))
+            m = mesh_mod.parse(f"preset: open\npolicies: starter\nlimits:\n  {lv}:\n    approval: {v}\n", Path("mesh.yml"))
             assert not m.findings and m.limit(lv, "approval")[0] == v, (v, lv, m.findings)
     for v in ("every-message", "per-conversation"):
-        m = mesh_mod.parse(f"preset: team\nlimits:\n  local:\n    approval: {v}\n", Path("mesh.yml"))
+        m = mesh_mod.parse(f"preset: team\npolicies: starter\nlimits:\n  local:\n    approval: {v}\n", Path("mesh.yml"))
         assert any(f.rule == "bad-value" and "local" in f.message for f in m.findings), m.findings
-    m = mesh_mod.parse("preset: team\nlimits:\n  local:\n    approval: first-contact\n", Path("mesh.yml"))
+    m = mesh_mod.parse("preset: team\npolicies: starter\nlimits:\n  local:\n    approval: first-contact\n", Path("mesh.yml"))
     assert not m.findings                                   # as before
-    m = mesh_mod.parse("preset: team\nlimits:\n  private:\n    approval: sometimes\n", Path("mesh.yml"))
+    m = mesh_mod.parse("preset: team\npolicies: starter\nlimits:\n  private:\n    approval: sometimes\n", Path("mesh.yml"))
     assert any("every-message" in f.message for f in m.findings)
 
 
@@ -141,7 +142,7 @@ def test_check_and_explain_show_the_effective_approval():
         assert "private every-message (mesh.yml)" in parts["approval"]["detail"], r.stdout[-800:]
         r = subprocess.run([sys.executable, "-I", str(helpers.SRC / "bin" / "facilitator"), "explain",
                             "spiffe://a.mesh.test/node/node-b/agent/p1"], capture_output=True, text=True)
-        assert "approval: every-message (mesh.yml limits.private.approval)" in r.stdout, r.stdout + r.stderr
+        assert "approval: every-message (mesh.yml limits.private.approval (deprecated" in r.stdout, r.stdout + r.stderr
     finally:
         e.close()
 
@@ -168,7 +169,7 @@ def test_every_message_holds_each_message_until_a_person_approves_that_message()
         mail = s.mail()
         assert [h["message_id"] for h in mail["held"]] == [m1, m2]
         from facilitator.mcp import mail_text
-        assert f"HELD {m1} from {r.principal} (node node-b, private, every-message)" in mail_text(mail)
+        assert f"HELD {m1} from {r.principal} (node node-b, policy private, every-message)" in mail_text(mail)
         assert "2 messages held for your approval" in fac.mail_notice("you")
         # approve one message: only it flows
         out = s.approve(m1)
@@ -315,7 +316,7 @@ def test_every_message_holds_an_http_clients_messages_one_by_one():
         fac = e.fac()
         fac.register("you", push=False)
         fac.register("jester", push=False)
-        assert fac.mesh.limit("public", "approval")[0] == "every-message" and fac.mesh.http_level() == "public"
+        assert fac.mesh.limit("public", "approval")[0] == "every-message" and fac.mesh.http_policy() == "public"
         fac.enrol_http("cli-one", "you")
         out = fac.send_http("cli-one", "@jester hello", None, None)
         assert not out["delivered"]
@@ -339,6 +340,7 @@ def test_every_message_holds_an_http_clients_messages_one_by_one():
 # ---------------------------------------------------------------- one agent, its own approval (0.9.3, per-agent-approval)
 
 AGENT = """preset: team
+policies: starter
 role: peer
 node:
   id: node-a
@@ -351,7 +353,7 @@ trust:
   a.mesh.test: private
 expose:
   "*": private
-  jester: {{ level: private, approval: {agent} }}
+  jester: {{ policies: private, approval: {agent} }}
 limits:
   private:
     approval: {mode}
@@ -363,33 +365,33 @@ def agent_env(agent="none", mode="every-message"):
 
 
 def parse(text):
-    return mesh_mod.parse("preset: team\n" + text, Path("mesh.yml"))
+    return mesh_mod.parse("preset: team\npolicies: starter\n" + text, Path("mesh.yml"))
 
 
 def test_the_short_form_is_unchanged_and_the_map_form_is_parsed():
     m = parse('expose:\n  "*": local\n  triage: private\n')
-    assert not m.findings and m.exposure("triage") == "private" and m.agent_approval("triage") is None
+    assert not m.findings and m.exposure("triage") == ("private",) and m.agent_approval("triage") is None
     assert m.expose_approval == {}
-    m = parse('expose:\n  "*": local\n  support: { level: private, approval: none }\n  other: { level: private }\n'
+    m = parse('expose:\n  "*": local\n  support: { policies: private, approval: none }\n  other: { policies: private }\n'
               'limits:\n  private:\n    approval: every-message\n')
     assert not m.findings, m.findings
-    assert m.exposure("support") == "private" and m.exposure("other") == "private" and m.exposure("x") == "local"
+    assert m.exposure("support") == ("private",) and m.exposure("other") == ("private",) and m.exposure("x") == ()
     assert m.agent_approval("support") == ("none", "mesh.yml expose.support")
     assert m.agent_approval("other") is None and m.agent_approval("x") is None
     assert m.limit("private", "approval")[0] == "every-message"
 
 
 def test_check_refuses_a_bad_approval_a_bad_key_and_none_at_public_and_a_local_agent_with_one():
-    m = parse("expose:\n  support: { level: private, approval: sometimes }\n")
+    m = parse("expose:\n  support: { policies: private, approval: sometimes }\n")
     assert any(f.rule == "bad-value" and "every-message" in f.message for f in m.findings), m.findings
-    m = parse("expose:\n  support: { level: private, approvl: none }\n")
+    m = parse("expose:\n  support: { policies: private, approvl: none }\n")
     assert any("approvl" in f.message for f in m.findings), m.findings
-    m = mesh_mod.parse("preset: open\nexpose:\n  support: { level: public, approval: none }\n", Path("mesh.yml"))
-    assert any("none is refused at public" in f.message for f in m.findings), m.findings
-    m = mesh_mod.parse("preset: open\nexpose:\n  support: { level: public, approval: first-contact }\n", Path("mesh.yml"))
+    m = mesh_mod.parse("preset: open\npolicies: starter\nexpose:\n  support: { policies: public, approval: none }\n", Path("mesh.yml"))
+    assert any("approval none is refused for a stranger policy" in f.message for f in m.findings), m.findings
+    m = mesh_mod.parse("preset: open\npolicies: starter\nexpose:\n  support: { policies: public, approval: first-contact }\n", Path("mesh.yml"))
     assert not m.findings and m.agent_approval("support")[0] == "first-contact"      # only none is refused at public
-    m = parse("expose:\n  support: { level: local, approval: none }\n")
-    assert any("local agent takes no approval" in f.message for f in m.findings), m.findings
+    m = parse("expose:\n  support: { policies: local, approval: none }\n")
+    assert any("takes no approval" in f.message for f in m.findings), m.findings
     assert m.expose_approval == {}                                                    # a finding makes none of it believed
 
 

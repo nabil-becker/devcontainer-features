@@ -5,7 +5,7 @@ crash (`status` says so).
 
 In a mesh (slice N3, mesh.yml role spoke or hub) a fourth part runs, `peers` (peers.Daemon), and the SLIM
 node's configuration follows the role (ADR-0071: nothing opens beyond loopback unless the role and mesh.yml
-say so): a hub adds one listener per trust level, each with that level's CA bundle and its own certificate
+say so): a hub adds one listener per trust policy, each with that policy's CA bundle and its own certificate
 (lock one, ADR-0069); a spoke adds one static link to its hub, of type peer (SP3), and opens nothing."""
 from __future__ import annotations
 
@@ -217,8 +217,8 @@ class Infra:
     def slim_mesh_config(self) -> str:
         """The SLIM node of a hub or a spoke (ADR-0069 lock one, ADR-0071, SP3). The loopback server for this
         node's own participants is as when standalone (basic auth with the generated secret). A hub adds a server
-        per level in node.listen: mTLS, its certificate in the issuer's domain, client_ca the bundles of that
-        level's domains only. A spoke adds a client link to its hub, of type peer (the default edge carries no
+        per policy in node.listen: mTLS, its certificate in the issuer's domain, client_ca the bundles of that
+        policy's domains only. A spoke adds a client link to its hub, of type peer (the default edge carries no
         routes), mTLS with its certificate, the domain's bundle, and server_name the hub's DNS name, which is
         in the hub's certificate (spike 2: a URI SAN alone fails the dialer's name check)."""
         from . import identity
@@ -242,22 +242,23 @@ class Infra:
         for lv, (host, port) in sorted(m.listeners().items()):
             bundles = store.bundles(m.trust, lv)
             if not bundles:
-                raise InfraError(f"slim: the {lv} listener has no CA bundle (no domain of level {lv} has a trust bundle "
+                raise InfraError(f"slim: the {lv} listener has no CA bundle (no domain of policy {lv} has a trust bundle "
                                  "on disk)")
-            level_bundle = store.certs / f"level-{lv}.pem"
-            level_bundle.write_text("".join(b.read_text() for _, b in sorted(bundles.items())))
-            # the public listener presents a certificate of the public domain (its own CA), so a public dialer checks it
-            # against the public bundle alone; every other listener presents the node's own domain's (SP1: separate)
-            ldom = m.public_domain if lv == "public" else dom
+            policy_bundle = store.certs / f"policy-{lv}.pem"
+            policy_bundle.write_text("".join(b.read_text() for _, b in sorted(bundles.items())))
+            # a stranger policy's listener presents a certificate of the public domain (its own CA), so a stranger dialer checks
+            # it against that policy's bundle alone; every other listener presents the node's own domain's (SP1: separate)
+            ldom = m.public_domain if m.is_stranger(lv) else dom
             if not store.cert(ldom).is_file():
                 return None
             lines += [f"        - endpoint: {q(f'{host}:{port}')}", "          tls:",
                       f"            source: {{type: file, cert: {q(str(store.cert(ldom)))}, key: {q(str(store.key(ldom)))}}}",
-                      f"            client_ca: {{type: file, path: {q(str(level_bundle))}}}"]
+                      f"            client_ca: {{type: file, path: {q(str(policy_bundle))}}}"]
         if m.role in mesh_mod.ISSUING_ROLES and any(a != "incoming" for a in m.peers.values()):
-            private = store.certs / "level-private.pem"
+            ml = m.member_policy()
+            private = store.certs / f"policy-{ml}.pem"
             if not private.is_file():
-                private.write_text("".join(b.read_text() for _, b in sorted(store.bundles(m.trust, "private").items())))
+                private.write_text("".join(b.read_text() for _, b in sorted(store.bundles(m.trust, ml).items())))
             lines += ["      clients:"]
             for pid, addr in sorted(m.peers.items()):
                 if addr == "incoming":
@@ -355,7 +356,7 @@ class Infra:
         return "auto (iptables drops UDP 5353 in and out)"
 
     def bind_check(self) -> None:
-        """ADR-0071 decision 2: a bind beyond loopback only with a mesh.yml whose preset allows a level above local,
+        """ADR-0071 decision 2: a bind beyond loopback only with a mesh.yml with policies,
         and never without mutual TLS (every listener the mesh config renders is mTLS)."""
         m = self.mesh
         if m is None:
@@ -363,9 +364,9 @@ class Infra:
         for lv, (host, port) in m.listeners().items():
             if mesh_mod.is_loopback(host):
                 continue
-            if not m.exists or mesh_mod.ORDER[m.ceiling] < mesh_mod.ORDER["private"]:
-                raise InfraError(f"slim: refusing to listen on {host}:{port}: only a mesh.yml whose preset allows a level "
-                                 "above local opens a port beyond loopback (ADR-0071)")
+            if not m.exists:
+                raise InfraError(f"slim: refusing to listen on {host}:{port}: only a mesh.yml with policies opens a port beyond "
+                                 "loopback (ADR-0071)")
 
     # ------------------------------------------------------------ one component
 

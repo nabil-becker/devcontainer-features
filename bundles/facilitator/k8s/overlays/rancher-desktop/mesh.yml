@@ -1,5 +1,6 @@
 # The hub of workstation.example, for the devcontainers of one machine (reference architecture facilitator-workstation-hub).
 preset: team
+policies: starter
 role: hub
 node:
   id: hub-1

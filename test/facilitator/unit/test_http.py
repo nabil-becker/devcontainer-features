@@ -25,6 +25,7 @@ from facilitator.app import FacilitatorError, HttpSession  # noqa: E402
 from fake_mcp import facilitator_argv  # noqa: E402
 
 MESH = """preset: team
+policies: starter
 expose:
   jester: public
   "*": local
@@ -69,7 +70,7 @@ def test_http_is_off_by_default_and_refused_under_solo():
         assert fac.http_ready()[0] is True           # nothing set: nothing refused, nothing open
     finally:
         e.close()
-    e = env(mesh="preset: solo\n")
+    e = env(mesh="preset: solo\npolicies: starter\n")
     try:
         ok, why = e.fac().http_ready()
         assert not ok and "preset solo" in why, why
@@ -262,19 +263,17 @@ def test_the_kill_switch_and_the_infra_part():
 def test_mesh_http_domain_level_and_new_keys():
     m = mesh_mod.parse(MESH)
     assert not m.findings, m.findings
-    assert m.http_domain == f"http.{m.home_domain}" and m.http_level() == "public"
-    assert m.exposure("jester") == "public" and m.exposure("other") == "local"
-    p = mesh_mod.parse(f"preset: team\nnode:\n  id: n1\ntrust:\n  http.n1.local: private\n")
-    assert not p.findings and p.http_level() == "private" and p.level_of_domain("http.n1.local") == "private", p.findings
-    for text, rule in [("preset: team\nnode:\n  id: n1\ntrust:\n  http.n1.local: local\n", "bad-value"),
-                       ("preset: solo\nnode:\n  id: n1\ntrust:\n  http.n1.local: private\n", "above-ceiling"),
-                       ("preset: solo\nexpose:\n  x: public\n", "above-ceiling"),
-                       ("preset: team\ntrust:\n  other.test: public\n", "above-ceiling"),
-                       ("preset: team\nlimits:\n  public:\n    approval: sometimes\n", "bad-value"),
-                       ("preset: team\nlimits:\n  public:\n    http_receive_wait: 0s\n", "bad-value")]:
+    assert m.http_domain == f"http.{m.home_domain}" and m.http_policy() == "public"
+    assert m.exposure("jester") == ("public",) and m.exposure("other") == ()
+    p = mesh_mod.parse(f"preset: team\npolicies: starter\nnode:\n  id: n1\ntrust:\n  http.n1.local: private\n")
+    assert not p.findings and p.http_policy() == "private" and p.policy_of_domain("http.n1.local") == "private", p.findings
+    for text, rule in [("preset: team\npolicies: starter\nnode:\n  id: n1\ntrust:\n  http.n1.local: gold\n", "unknown-policy"),
+                       ("preset: team\npolicies: starter\ntrust:\n  other.test: gold\n", "unknown-policy"),
+                       ("preset: team\npolicies: starter\nlimits:\n  public:\n    approval: sometimes\n", "bad-value"),
+                       ("preset: team\npolicies: starter\nlimits:\n  public:\n    http_receive_wait: 0s\n", "bad-value")]:
         f = mesh_mod.parse(text).findings
         assert f and f[0].rule == rule, (text, f)
-    ok = mesh_mod.parse("preset: team\nlimits:\n  public:\n    approval: none\n    approval_ttl: 7d\n    http_receive_wait: 10s\n")
+    ok = mesh_mod.parse("preset: team\npolicies: starter\nlimits:\n  public:\n    approval: none\n    approval_ttl: 7d\n    http_receive_wait: 10s\n")
     assert not ok.findings, ok.findings
     assert ok.limit("public", "approval")[0] == "none" and mesh_mod.seconds(ok.limit("public", "http_receive_wait")[0]) == 10
     d = mesh_mod.parse(MESH)
@@ -400,7 +399,7 @@ def test_a_public_client_sees_only_public_exposed_agents():
 
 
 def test_mapped_private_the_client_sees_private_agents_and_needs_no_approval():
-    e = env(mesh="preset: team\nnode:\n  id: n1\ntrust:\n  http.n1.local: private\nexpose:\n  jester: public\n  "
+    e = env(mesh="preset: team\npolicies: starter\nnode:\n  id: n1\ntrust:\n  http.n1.local: private\nexpose:\n  jester: [private, public]\n  "
                  "domain-expert-one: private\n  \"*\": local\n")
     try:
         fac = e.register_all()
@@ -574,8 +573,8 @@ def test_the_level_of_a_conversation_with_a_client_bounds_the_agents_too():
         fac.state.seen("jester")
         conv = s.say("new", "@jester hi")["conversation"]
         _, proj, _ = fac.record.read(conv)
-        assert fac.conv_level(proj["thread"]) == "public"
-        assert fac.level_of_message(proj, proj["order"][0]) == "public"
+        assert fac.conv_level(proj["thread"]) == frozenset({"public"})
+        assert fac.level_of_message(proj, proj["order"][0]) == frozenset({"public"})
         j = e.session(fac, "jester")
         j.receive(0)
         assert j.reply("one")["delivered"] is not False           # a reply at hop 1 of the public limit of 2
@@ -719,7 +718,7 @@ def test_the_http_commands_and_the_agent_job_refusal():
         assert cli(e, "http", "approve", "cli-two").returncode == 1                # a revoked client stays revoked
         chk = cli(e, "check", "--json")
         parts = {p["part"]: p for p in json.loads(chk.stdout)}
-        assert parts["http endpoint"]["detail"].startswith("127.0.0.1:18765") and "http clients" in parts and "http level" in parts
+        assert parts["http endpoint"]["detail"].startswith("127.0.0.1:18765") and "http clients" in parts and "http policy" in parts
         low = cli(e, "explain", "jester")
         assert "public:" in low.stdout and "approval" in low.stdout
     finally:
@@ -765,7 +764,7 @@ def test_http_insecure_lets_a_lan_url_be_plain_http_with_a_warning_and_never_und
         finally:
             e.close()
     # refused under open, in check and for the endpoint
-    e = env(mesh="preset: open\n", fac_yml=lan.replace("    url:", "    insecure: true\n    url:"))
+    e = env(mesh="preset: open\npolicies: starter\n", fac_yml=lan.replace("    url:", "    insecure: true\n    url:"))
     try:
         ok, why = e.fac().http_ready()
         assert not ok and "refused under preset: open" in why, why
@@ -790,7 +789,7 @@ def test_http_insecure_lets_a_lan_url_be_plain_http_with_a_warning_and_never_und
 
 
 def test_check_says_why_http_is_refused():
-    e = env(mesh="preset: solo\n")
+    e = env(mesh="preset: solo\npolicies: starter\n")
     try:
         chk = cli(e, "check", "--json")
         parts = {p["part"]: p for p in json.loads(chk.stdout)}

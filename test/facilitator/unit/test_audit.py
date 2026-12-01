@@ -10,7 +10,7 @@ import helpers  # noqa: E402
 import json  # noqa: E402
 import shutil  # noqa: E402
 
-MESH = "preset: team\nnode:\n  id: n1\n"
+MESH = "preset: team\npolicies: starter\nnode:\n  id: n1\n"
 
 
 def _fac():

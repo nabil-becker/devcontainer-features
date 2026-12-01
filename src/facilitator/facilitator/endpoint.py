@@ -13,7 +13,7 @@ Host and Origin (DNS rebinding) and the bearer token through `TokenVerifier` (th
 
 The tools are the participant set (who, say, reply, receive, mail, transcript); never continue or approve. Every call
 is the HttpSession of the client the token names: the node signs for it, every packet carries data.via, the client is
-mapped to `http.<home domain>` (public unless mesh.yml says private) and sees only agents exposed at that level.
+mapped to `http.<home domain>` (the policy marked http, unless mesh.yml maps it) and sees only agents exposed through that policy.
 OAuth (slice N5b): with `http.issuers` set, a token from an allow-listed authorization server (a JWT,
 checked by oauth.py: issuer, algorithm, signature, exp, the audience of this node's /mcp URL, the scope) is accepted
 beside the bearer tokens; the node publishes the RFC 9728 protected-resource metadata at
@@ -212,7 +212,7 @@ class Daemon:
         self.receiving: dict[str, int] = defaultdict(int)
         self.server = None
         self.abuse = abuse or Abuse()
-        self.level = fac.mesh.http_level()
+        self.level = fac.mesh.http_policy()
         self.wait_cap = mesh_mod.seconds(fac.mesh.limit(self.level, "http_receive_wait")[0])
         base = base_url(self.cfg)
         self.resource_url = f"{base}{PATH}"
@@ -316,7 +316,7 @@ class Daemon:
         base = base_url(self.cfg)
         server = MCPServer(
             "facilitator", version=__version__,
-            instructions=(f"The facilitator's conversations with agents, as an HTTP client of this node (level {self.level}). "
+            instructions=(f"The facilitator's conversations with agents, as an HTTP client of this node (policy {self.level}). "
                           "Loop: call receive; when it returns a message, answer with reply, then call receive again. "
                           "say starts a conversation with a handle who lists (to=[handle]). You see only the agents this "
                           "node exposes to you; your first message may wait for a person's approval."),
@@ -376,7 +376,7 @@ class Daemon:
             return _routed(r)
 
         @server.tool(name="receive", description=f"Wait for the next message delivered to you, at most {self.wait_cap} s at "
-                                                 "this level (call again when nothing came).", structured_output=False)
+                                                 "this policy (call again when nothing came).", structured_output=False)
         async def receive(wait_seconds: int | None = None) -> str:
             client = me()
             wait = self.wait_cap if wait_seconds is None else wait_seconds

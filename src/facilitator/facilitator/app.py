@@ -78,11 +78,17 @@ class Facilitator:
             self._record = Record(self.state, self.signer, self.net)
         return self._record
 
-    def limits_for(self, level: str) -> guard.Limits:
-        """The loop guard's limits at a level (ruling AD: the preset's, then the Feature options, then mesh.yml)."""
-        if level == "local" and not self.mesh.limits_file.get("local"):
-            return self.limits
-        g = lambda k: self.mesh.limit(level, k, self.s)[0]      # noqa: E731
+    def limits_for(self, policies) -> guard.Limits:
+        """The loop guard's limits for a policy, or for the set of policies a message's lineage crossed (the tightest of each of
+        hops, budget and rate: there is no order between policies, so the one that allows least wins). `local` alone (or none)
+        is the Feature options, unless mesh.yml sets policies.local (or the deprecated limits.local)."""
+        names = [policies] if isinstance(policies, str) or policies is None else list(policies)
+        names = [n for n in names if n != mesh_mod.LOCAL]
+        if not names:
+            if not self.mesh.limits_file.get(mesh_mod.LOCAL) and not self.mesh.local_spec:
+                return self.limits
+            names = [mesh_mod.LOCAL]
+        g = lambda k: min(self.mesh.limit(n, k, self.s)[0] for n in names)      # noqa: E731
         return guard.Limits(g("hops"), g("budget"), g("rate"))
 
     # ------------------------------------------------------------ HTTP clients (slice N4)
@@ -91,19 +97,19 @@ class Facilitator:
         """Whether a handle is one of this node's HTTP clients (a roster entry of kind http)."""
         return self.state.roster().get(handle, {}).get("kind") == "http"
 
-    def caller_level(self, handle: str) -> str:
-        """The level a caller reaches from: an HTTP client's is its domain's (http.<home domain>: public unless
-        mesh.yml maps it private); everything on this node is local."""
-        return self.mesh.http_level() if self.is_http(handle) else "local"
+    def caller_level(self, handle: str):
+        """The policy a caller reaches through: an HTTP client's is its domain's (http.<home domain>, else the policy marked
+        `http`); everything on this node is local. (The method keeps its name; the value is a policy.)"""
+        return self.mesh.http_policy() if self.is_http(handle) else mesh_mod.LOCAL
 
     def visible(self, caller: str, handle: str) -> bool:
         """The reach rule for one name: whether `caller` may see and message `handle`. A local caller sees all; an HTTP
-        client sees only what is exposed at its level or wider, never another HTTP client, never another node's."""
+        client sees only what is exposed through its policy, never another HTTP client, never another node's."""
         if not self.is_http(caller):
             return True
         if self.is_http(handle) or handle == FACILITATOR:
             return False
-        return mesh_mod.reach_ok(self.caller_level(caller), self.mesh.exposure(handle))
+        return self.mesh.reaches(self.caller_level(caller), handle)
 
     def known_for(self, author: str) -> set[str]:
         """The names the router may meet for a message of `author`: for an HTTP client only what it may see, so a
@@ -115,15 +121,15 @@ class Facilitator:
 
     def http_precheck(self, handle: str, text: str) -> None:
         """The abuse limits of an HTTP client, before anything is written (so a refusal leaves no empty conversation):
-        the level's max_packet, and its rate counted for the client across all its conversations (proposal 11.3: per
+        the policy's max_packet, and its rate counted for the client across all its conversations (proposal 11.3: per
         client, however many conversations or connections it opens)."""
         if not self.is_http(handle):
             return
-        level = self.mesh.http_level()
+        level = self.mesh.http_policy()
         cap = mesh_mod.size(self.mesh.limit(level, "max_packet")[0])
         n = len((text or "").encode())
         if n > cap:
-            raise FacilitatorError(f"message too large: {n} bytes; the {level} level's max_packet is {cap}; "
+            raise FacilitatorError(f"message too large: {n} bytes; the {level} policy's max_packet is {cap}; "
                                    "this message was not written")
         rate = self.limits_for(level).rate_limit
         now, count = time.time(), 0
@@ -131,19 +137,19 @@ class Facilitator:
             _, proj, _ = self.record.read(c)
             count += sum(1 for m in proj["messages"].values() if m["from"] == handle and now - guard._t(m["at"]) < 60)
         if count >= rate:
-            raise FacilitatorError(f"rate limit: {handle} wrote {count} messages in the last minute; the {level} level allows "
+            raise FacilitatorError(f"rate limit: {handle} wrote {count} messages in the last minute; the {level} policy allows "
                                    f"{rate} a minute for a client, counted across all its conversations; this one was not written")
 
     def approval_gate(self, handle: str, now: float, conv: str | None = None, mid: str | None = None,
                       led=None, proj=None) -> guard.Verdict | None:
-        """The approval of limits.<level>.approval for an HTTP client's message (proposal 7): a Verdict that holds it
+        """The approval of limits.<policy>.approval for an HTTP client's message (proposal 7): a Verdict that holds it
         until a person approves; None when no approval is needed or it stands. first-contact asks once per client
         (and per approval_ttl); every-message asks for each message, per-conversation for the first of each of the
         client's conversations (the person's answer is a notice of this node's facilitator in the conversation)."""
         handle = self.local_of(handle) or handle
         if not self.is_http(handle):
             return None
-        level = self.mesh.http_level()
+        level = self.mesh.http_policy()
         mode = self.mesh.limit(level, "approval")[0]
         if mode == "none":
             return None
@@ -153,7 +159,7 @@ class Facilitator:
             ttl = mesh_mod.seconds(self.mesh.limit(level, "approval_ttl")[0])
             if self.clients.approved(handle, ttl, now):
                 return None
-            return guard.Verdict(False, "approval", f"first contact: {handle} is an HTTP client at level {level}; a person "
+            return guard.Verdict(False, "approval", f"first contact: {handle} is an HTTP client at policy {level}; a person "
                                                     f"must approve it before its messages are delivered (facilitator http "
                                                     f"approve {handle}, or the approve tool of a person's session); held up to "
                                                     f"{HELD_DAYS} days")
@@ -163,8 +169,8 @@ class Facilitator:
         if state == "":
             return None
         if state == "denied":
-            return guard.Verdict(False, "approval", f"a person denied this message ({mode} at level {level}); it is not delivered")
-        return guard.Verdict(False, "approval", f"{mode}: {handle} is an HTTP client at level {level}; a person must approve "
+            return guard.Verdict(False, "approval", f"a person denied this message ({mode} at policy {level}); it is not delivered")
+        return guard.Verdict(False, "approval", f"{mode}: {handle} is an HTTP client at policy {level}; a person must approve "
                                                 f"this {'message' if mode == 'every-message' else 'conversation'} before it is "
                                                 f"delivered {how}")
 
@@ -176,21 +182,21 @@ class Facilitator:
         return n if n and n != self.mesh.node_id else h
 
     def message_mode(self, author: str, assignee: str | None = None) -> tuple[str, str]:
-        """(the approval mode, the level) this node applies to a message by `author` that did not start in this node's own
-        agents: another node's by its card's level, an HTTP client's by the HTTP level; ('none', 'local') otherwise. The
+        """(the approval mode, the policy) this node applies to a message by `author` that did not start in this node's own
+        agents: another node's by its card's policy, an HTTP client's by the HTTP policy; ('none', local) otherwise. The
         receiving node decides, whatever the sender's node did. For a message of another node addressed to `assignee`
         (this node's agent, a handle or a principal), that agent's own approval (mesh.yml expose.<handle>, 0.9.3) replaces
-        the level's; the level in the answer is still the sender's."""
+        the policy's; the policy in the answer is still the sender's."""
         local = self.local_of(author)
         if local is not None:
             if self.is_http(local):
-                lv = self.mesh.http_level()
+                lv = self.mesh.http_policy()
                 return self.mesh.limit(lv, "approval")[0], lv
-            return "none", "local"
+            return "none", mesh_mod.LOCAL
         n = router.split(author)[1]
         card = self.net.cards().get(n) if self.net.active else None
         if not card:
-            return "none", "local"
+            return "none", mesh_mod.LOCAL
         mode = self.mesh.limit(card["level"], "approval")[0]
         own = self.agent_override(assignee)
         return (own[0] if own else mode), card["level"]
@@ -255,7 +261,7 @@ class Facilitator:
                 m = proj["messages"][mid]
                 rs = proj["routes"].get(mid, [])
                 if self.local_of(m["from"]) is None:
-                    # each of this node's agents with a task for it decides by its own approval (the level's unless expose sets one)
+                    # each of this node's agents with a task for it decides by its own approval (the policy's unless expose sets one)
                     mode, level = "none", ""
                     for a in self.cross_assignees(proj, mid):
                         md, lv = self.message_mode(m["from"], a)
@@ -296,7 +302,7 @@ class Facilitator:
             if not approve:
                 self.record.add(c, FACILITATOR, "notice", {"thread": c, "code": "denied", "text":
                                 f"denied by {by} at {self.mesh.node_id}: this message from {h['from']} is not delivered "
-                                f"({h['mode']} at level {h['level']})", "refs": ref})
+                                f"({h['mode']} at policy {h['level']})", "refs": ref})
                 self.audit_event("message-denied", mid, by, f"{c} from {h['from']} ({h['mode']}, {h['level']})")
                 out.append({**what, "conversation": c, "message_id": mid, "delivered": False, "answer": "denied"})
                 continue
@@ -308,7 +314,7 @@ class Facilitator:
                 continue
             self.record.add(c, FACILITATOR, "notice", {"thread": c, "code": "approved", "text":
                             f"approved by {by} at {self.mesh.node_id}: this message from {h['from']} is delivered now "
-                            f"({h['mode']} at level {h['level']})", "refs": ref})
+                            f"({h['mode']} at policy {h['level']})", "refs": ref})
             self.audit_event("message-approved", mid, by, f"{c} from {h['from']} ({h['mode']}, {h['level']})")
             delivered = True
             if self.local_of(h["from"]) is not None:          # an HTTP client's: it was not routed, so route it now
@@ -324,8 +330,8 @@ class Facilitator:
 
     def note_overrides(self, conv: str) -> int:
         """Records, once per message, in the audit register, each message of another node that an agent's own approval
-        (mesh.yml expose.<handle>, 0.9.3) lets through where the level's approval would have held it, so `verify` can say
-        why it was not held. A message the level would not have held is not recorded."""
+        (mesh.yml expose.<handle>, 0.9.3) lets through where the policy's approval would have held it, so `verify` can say
+        why it was not held. A message the policy would not have held is not recorded."""
         try:
             led, proj, _ = self.record.read(conv)
             done = {e["subject"] for e in self.audit.events() if e["event"] == "message-no-approval"}
@@ -392,7 +398,7 @@ class Facilitator:
         pub, where = self.signer.ensure_key(name)
         self.state.set_identity(name, kind="http", key=pub, keystore=where,
                                 registered=dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
-        level = self.mesh.http_level()
+        level = self.mesh.http_policy()
         return {"client": name, "token": token, "level": level, "id": self.clients.spiffe_id(self.mesh, name),
                 "approval": self.mesh.limit(level, "approval")[0]}
 
@@ -429,13 +435,16 @@ class Facilitator:
             return False, "mesh.yml has findings, so the node runs standalone (fail narrow); fix them (facilitator check)"
         if self.mesh.preset == "solo":
             return False, ("HTTP is refused under the preset solo (mesh.yml, or none): set preset: team, which allows the "
-                           "level HTTP clients are mapped to")
+                           "policy HTTP clients are mapped to")
         if cfg.http_errors:
             return False, "; ".join(cfg.http_errors)
         h = cfg.http
-        lv = self.mesh.http_level()
+        lv = self.mesh.http_policy()
+        if lv is None:
+            return False, ("no policy for HTTP clients: mark one policy `http: true`, or map http." + self.mesh.home_domain
+                           + " in trust (facilitator check)")
         if self.mesh.limit(lv, "approval")[0] != "none" and not cfg.humans:
-            return False, ("approval: " + self.mesh.limit(lv, "approval")[0] + " at level " + lv + " needs a person to approve, and facilitator.yml's "
+            return False, ("approval: " + self.mesh.limit(lv, "approval")[0] + " at policy " + lv + " needs a person to approve, and facilitator.yml's "
                            "humans names nobody")
         if h.insecure and self.mesh.preset == "open":
             return False, ("http.insecure: true is refused under preset: open (a node reachable by strangers never runs "
@@ -521,7 +530,7 @@ class Facilitator:
         longer than HELD_DAYS is not (ruling BG)."""
         out = []
         now = time.time()
-        if self.mesh.limit(self.mesh.http_level(), "approval")[0] in MESSAGE_APPROVALS:
+        if self.mesh.limit(self.mesh.http_policy(), "approval")[0] in MESSAGE_APPROVALS:
             return out                         # these wait per message: facilitator approve <message> (answer_message)
         for c, mid in self.held_for_approval(name):
             _, proj, _ = self.record.read(c)
@@ -540,7 +549,7 @@ class Facilitator:
         return out
 
     def remote_first_contact(self, principal: str, assignee: str | None = None) -> bool:
-        """Whether a message from another node's agent waits for a person's approval (level public, approval first-contact,
+        """Whether a message from another node's agent waits for a person's approval (a stranger policy, approval first-contact,
         and no unexpired approval of that agent): the receiving node enforces it, whatever the sender's node did."""
         h, n = router.split(principal)
         if not n or n == self.mesh.node_id or not self.net.active:
@@ -570,7 +579,7 @@ class Facilitator:
                 out.append({"client": who, "held": len(convs), "conversations": sorted(convs), "id": f"spiffe://{self.net.cards()[router.split(who)[1]]['card']['domain']}/node/{router.split(who)[1]}/agent/{router.split(who)[0]}"})
         for name, c in sorted(self.clients.all().items()):
             if c["status"] not in ("enrolled", "approved") or not self.is_http(name) \
-                    or self.mesh.limit(self.mesh.http_level(), "approval")[0] in MESSAGE_APPROVALS:
+                    or self.mesh.limit(self.mesh.http_policy(), "approval")[0] in MESSAGE_APPROVALS:
                 continue
             held = self.held_for_approval(name)
             if held:
@@ -582,13 +591,14 @@ class Facilitator:
         """handle -> what another node's admitted card says of it (empty when standalone)."""
         return self.net.remote() if self.net.active else {}
 
-    def level_of_message(self, proj: dict, mid: str, convs: dict | None = None) -> str:
-        """A message's origin level (proposal 9): the widest level of the writers of its lineage, by reply_to
-        and refs, as far as this node holds it. A writer's level is its card's, or local for this node's own."""
+    def level_of_message(self, proj: dict, mid: str, convs: dict | None = None) -> frozenset:
+        """A message's origin policies (proposal 9): the set of policies of the writers of its lineage, by reply_to and refs, as
+        far as this node holds it (empty: this node's own agents only). A writer's policy is its card's, or local for this node's
+        own. Policies are not ordered: limits_for takes the tightest of the set."""
         http = any(i.get("kind") == "http" for i in self.state.roster().values())
         if not self.net.active and not http:
-            return "local"
-        level, seen, todo = "local", set(), [(None, mid)]
+            return frozenset()
+        level, seen, todo = set(), set(), [(None, mid)]
         while todo:
             c, m_id = todo.pop()
             p = proj if c is None else (convs or {}).get(c)
@@ -603,15 +613,16 @@ class Facilitator:
                 continue
             seen.add((c, m_id))
             if self.is_http(m["from"]):
-                level = mesh_mod.wider(level, self.mesh.http_level())
+                level.add(self.mesh.http_policy())
             elif self.net.active:
-                level = mesh_mod.wider(level, self.net.level_of(m["from"], m.get("key")))
+                level.add(self.net.level_of(m["from"], m.get("key")))
             if m.get("reply_to"):
                 todo.append((c, m["reply_to"]))
             for r in m.get("refs", []):
                 if "message_id" in r:
                     todo.append((r["thread"], r["message_id"]))
-        return level
+        level.discard(mesh_mod.LOCAL)
+        return frozenset(level)
 
     def participants(self):
         if self._list is None:
@@ -718,15 +729,20 @@ class Facilitator:
         for h in [x for x in members if x in self.humans()]:
             self.ensure_identity(h)
         if remote:
-            # a conversation shared with another node: each local member must be exposed at least as wide as
-            # the widest level of the remote ones (the reach rule, applied again by the receiving node)
-            widest = "local"
+            # a conversation shared with another node: each local member must be exposed through
+            # the policy of each remote one (the reach rule, applied again by the receiving node)
             for r in remote.values():
-                widest = mesh_mod.wider(widest, r["level"])
+                if not self.mesh.known(r["level"]):
+                    raise FacilitatorError(f"{r['handle']} is at the policy {r['level']!r}, which this node does not define "
+                                           f"({self.mesh.names()}); only this node's own mesh.yml defines its policies")
             for m in members:
-                if m not in remote and not mesh_mod.reach_ok(widest, self.mesh.exposure(m)):
-                    raise FacilitatorError(f"{m} is exposed {self.mesh.exposure(m)} (mesh.yml expose), so it cannot be in a "
-                                           f"conversation with {', '.join(sorted(remote))} at level {widest}")
+                if m in remote:
+                    continue
+                for r in remote.values():
+                    if not self.mesh.reaches(r["level"], m):
+                        raise FacilitatorError(f"{m} is not exposed through the policy {r['level']} (mesh.yml expose: "
+                                               f"{', '.join(self.mesh.exposure(m)) or 'none'}), so it cannot be in a conversation "
+                                               f"with {r['handle']}.{r['node']}")
         kind = "direct" if len(members) == 2 else "group"
         humans = list(self.humans()) + [m for m, r in remote.items() if r.get("kind") == "human"]
         return self.record.create(kind, members, humans, title, remote=remote, node=self.mesh.node_id)
@@ -763,7 +779,7 @@ class Facilitator:
         if self.is_http(author):
             for mm in th["members"]:
                 if mm != me and not self.visible(author, router.split(mm)[0]):
-                    raise FacilitatorError(f"{mm} is no longer reachable from your level; this message was not written")
+                    raise FacilitatorError(f"{mm} is no longer reachable through your policy; this message was not written")
             self.http_precheck(author, text)
         if not human and not guard.rate_ok(proj, me, lim, time.time()):
             raise FacilitatorError(f"rate limit: {author} wrote {lim.rate_limit} messages in the last minute; "
@@ -875,18 +891,18 @@ class Facilitator:
                 "tasks": [t["task"] for t in tasks], "held": held, "notified": delivered,
                 "notices": [t for _, t in notices], "delivered": verdict.deliver}
 
-    def conv_level(self, thread: dict) -> str:
-        """The widest level of a conversation's members (local for this node's own)."""
-        level = "local"
+    def conv_level(self, thread: dict) -> frozenset:
+        """The policies of a conversation's members (empty: this node's own only)."""
+        level = set()
         if self.net.active:
             remote = self.remote()
             for m in thread["members"]:
                 if self.local_of(m) is None and m in remote:
-                    level = mesh_mod.wider(level, remote[m]["level"])
+                    level.add(remote[m]["level"])
         for m in thread["members"]:
             if self.is_http(router.split(m)[0]):
-                level = mesh_mod.wider(level, self.mesh.http_level())
-        return level
+                level.add(self.mesh.http_policy())
+        return frozenset(level)
 
     def send(self, author: str, text: str, conv: str | None = None, to: list[str] | None = None,
              tr=None) -> dict:
@@ -903,7 +919,7 @@ class Facilitator:
 
     def send_http(self, client: str, text: str, conv: str | None = None, to: list[str] | None = None, tr=None) -> dict:
         """An HTTP client's `say` with no message received to answer: it begins a conversation (the node vouches for the
-        client with `via`; the message is a chain's root, hops 0, held until a person approves at level public) or writes
+        client with `via`; the message is a chain's root, hops 0, held until a person approves) or writes
         in one it is a member of. It never continues a paused one and never counts as a person."""
         if not self.is_http(client):
             raise FacilitatorError(f"{client} is not an HTTP client of this node")
@@ -1038,7 +1054,7 @@ class Facilitator:
         humans = list(cfg.humans) + [h for h, i in sorted(roster.items()) if i.get("kind") == "human" and h not in cfg.humans]
         for h in [x for x in humans if vis(x)]:
             rows.append({"handle": disp(h), "kind": "human", "registered": h in roster})
-        # participants of other nodes: only those their node exposes at least as wide as its domain's level (so a
+        # participants of other nodes: only those their node exposes through this node's policy (so a
         # local-only agent of another node is never listed here), through the hub's roster of cards
         for q, r in sorted({} if http else self.remote().items()):
             rows.append({"handle": disp(r["handle"], r["node"]), "kind": r.get("kind", "agent"), "node": r["node"],
@@ -1250,7 +1266,7 @@ class Session:
 class HttpSession(Session):
     """One HTTP client's attachment (slice N4, ADR-0070): the node signs for it, so there is no token to check here
     (the endpoint authenticated the bearer token). Never `human`: it reads with `mail` and `transcript` (read only),
-    writes with `say` and `reply`, waits with `receive`, and sees `who` as its level allows; it has no `continue` and
+    writes with `say` and `reply`, waits with `receive`, and sees `who` as its policy allows; it has no `continue` and
     no `approve`, which only a person's session has."""
 
     def __init__(self, fac: Facilitator, handle: str, tr=None):
