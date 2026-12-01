@@ -34,6 +34,15 @@ exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approv
 - `facilitator check` lists the policies; `facilitator explain` prints each policy's marks, approval and limits;
   `node invite --policy <name>` takes any policy of the node.
 
+### Fixed
+
+- **A message that the receiving node would refuse is refused where it is written.** A conversation shared with another node
+  whose members on this node include one not exposed through the policy that node gets from this node (for example the person
+  `you`, not exposed by default) used to be accepted here and refused only in the other node's `refused.log`, so the message
+  vanished silently. Now the write (and the opening of a group) is refused on this node, to the writer, with the reason and the
+  fix (expose it in `mesh.yml`, or leave it out of the conversation), and recorded in this node's `refused.log`. The receiver's
+  lock two is unchanged. No action needed; expose the member or drop it from the conversation when you see the refusal.
+
 ### Changed
 
 - **Reach is membership, not order.** Before, an agent exposed `public` was also reachable by `private` callers (wider covered

@@ -395,7 +395,47 @@ def test_copy_addressed_the_write_rule_the_check_before_sending_and_the_partial_
             fac.new_conversation("domain-expert-one", ["p1.pub-1"])
             raise AssertionError("a local-only agent must not join")
         except FacilitatorError as ex:
-            assert "is not exposed through the policy public" in str(ex) and "so it cannot be in a conversation" in str(ex), ex
+            assert "is not exposed through the policy public" in str(ex) and "leave domain-expert-one out of the conversation" in str(ex), ex
+    finally:
+        e.close()
+
+
+def test_the_sending_node_refuses_a_write_the_receiving_node_would_refuse_and_the_receiver_still_does():
+    e = env_with(PEER_A.replace("  \"*\": local\n", "  \"*\": public\n"))
+    try:
+        fac = e.register_all()
+        _fake_public_node(fac)
+        fac.ensure_identity("you")
+        # exposed through the receiver's policy: a group with the person is made and written
+        conv = fac.new_conversation("jester", ["you", "p1.pub-1"])
+        fac.write(conv, "jester", "@p1.pub-1 hello", None, None, None, None, 0)
+        # the person is then no longer exposed to the receiver's policy (mesh.yml changed): the write is refused at the sender
+        fac.mesh.expose = {**fac.mesh.expose, "you": ()}
+        before = len(fac.record.read(conv)[1]["messages"])
+        try:
+            fac.write(conv, "jester", "@p1.pub-1 again", None, None, None, None, 0)
+            raise AssertionError("refused expected")
+        except FacilitatorError as ex:
+            msg = str(ex)
+            assert "you is not exposed through the policy public" in msg and "pub-1 gets from this node" in msg, msg
+            assert "expose you in mesh.yml or leave you out of the conversation" in msg and "not written" in msg, msg
+        assert len(fac.record.read(conv)[1]["messages"]) == before                      # nothing stored (so nothing queued)
+        log = peers.refusals(fac.net.store)
+        assert log and log[-1]["what"] == "send write" and "leave you out" in log[-1]["why"], log
+        # a new group with the unexposed person is refused with the same reason, and written in the log
+        try:
+            fac.new_conversation("jester", ["you", "p1.pub-1"])
+            raise AssertionError("refused expected")
+        except FacilitatorError as ex:
+            assert "you is not exposed through the policy public" in str(ex), ex
+        assert peers.refusals(fac.net.store)[-1]["what"] == "send conversation"
+        # a conversation on this node alone is untouched
+        fac.write(fac.new_conversation("jester", ["you"]), "jester", "local only", None, None, None, None, 0)
+        # the receiver's lock two stays: an envelope whose members put the person on the other node, whose card does not list
+        # it, is refused there, whatever the sender checked
+        members = {"jester." + fac.mesh.node_id: fac.mesh.node_id, "p1.pub-1": "pub-1", "you.pub-1": "pub-1"}
+        ok, why = fac.net.check_entries(conv, members, [], "pub-1", "public")
+        assert not ok and "whose card does not list it" in why, why
     finally:
         e.close()
 
