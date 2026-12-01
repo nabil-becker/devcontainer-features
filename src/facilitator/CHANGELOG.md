@@ -14,6 +14,8 @@ split (lock two: "a participant entry is malformed"). A 0.9.5 card sends `exposu
 receiver gets, with the agent's policies beside it as `policies`, and a 0.9.5 node accepts either form. Rebuild (a hub:
 its image) to take it; skip 0.9.4 on a node that shares a mesh with older ones. A custom policy name still reaches an
 older node only if that node has a level of that name.
+- `bundleVersion` defaults to `0.9.5`: the Feature installs the published node bundle `facilitator-bundle-v0.9.5`
+  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 ## [0.9.4] - 2026-11-30
 
