@@ -81,12 +81,23 @@ page exists.
   container's environment (`containerEnv`) or in `.devcontainer/.env`. Keeping both Features for a
   while is fine: one copy is installed, and `task agents:version` and `task agents:check` print one
   line, `deprecated: use claude-code participants: true`, until the `agents` line goes.
-- **Connected to the facilitator at start (1.15.1, participant 1.5.0).** When `facilitator` is on the PATH
-  and the agent is registered (`facilitator register`, so `tokens/<name>` exists), `agents start|up` of
-  the agent makes the one shared MCP entry (`claude mcp add --scope user facilitator -- facilitator mcp`,
-  once, no handle or token in it) and starts Claude Code with `FACILITATOR_HANDLE=<name>` and
-  `FACILITATOR_TOKEN=<its token>` in its process environment, never on a command line or in a file. A
-  `resident` agent also gets the first message "go: call the facilitator receive tool now ...", so it
+- **Connected to the facilitator at start (1.15.1, 1.15.2; participant 1.5.0).** When `facilitator` is on
+  the PATH and the agent is registered (`facilitator register`, so `tokens/<name>` exists), every session of
+  the agent that `agents` starts, wakes or resumes gets its own MCP config, `--mcp-config
+  $CLAUDE_CONFIG_DIR/agent-adapter-claude/facilitator-mcp/<name>.json` (owner-only): one server named
+  `facilitator` whose command sets `FACILITATOR_HANDLE=<name>` and reads `FACILITATOR_TOKEN` from
+  `$FACILITATOR_HOME/tokens/<name>` when the server starts, so a token made again at a container start is
+  never stale, and no token is in the file, on a command line or in the CLI's environment. A server given
+  with `--mcp-config` wins over one of the same name in the user, project or local scope, so a shared
+  `facilitator` entry made by hand (for a person) does not get in the way, and the agent's other MCP servers
+  stay (no `--strict-mcp-config`). Not the environment, as 1.15.1 did: a `claude --bg` session is spawned by
+  Claude Code's background service, which never sees the variables of the process that asked for it, so a
+  resident never attached. Claude Code saves `--mcp-config` with the session's options and puts it back at a
+  wake; a session started before 1.15.2 lacks it, is woken as it is (its conversation kept) and stays
+  unattached, which one line says: `agents reset <name>` starts it fresh with its identity. A
+  `resident` agent also gets the first message "go: call the facilitator receive tool now ...", right after
+  `--name` (a word after a flag that takes several values, such as `--mcp-config` or `--add-dir`, is read as
+  one of them), so it
   starts its receive loop itself; a wake stays bare (see "Don't wake a resident session with flags"), so a
   woken conversation continues where it was. `facilitator: false` in the agent's list entry opts it out.
   A token older than the container start (the facilitator's post-start makes them again, maybe after this
@@ -603,6 +614,29 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 ## Changes
 
+### [1.15.2] - 2026-12-01
+
+#### Fixed
+
+- **A resident agent now attaches to the facilitator** (backlog `agents-mcp-config-token`). 1.15.1 put
+  `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in the environment of the `claude` it ran, but a background
+  session (`claude --bg`) is spawned by Claude Code's background service, which never sees that environment:
+  the facilitator MCP server refused with "no handle" and `facilitator status` showed the agent not attached.
+  `agent-adapter-claude` now gives each registered agent its own MCP config,
+  `$CLAUDE_CONFIG_DIR/agent-adapter-claude/facilitator-mcp/<name>.json` (owner-only), passed with
+  `--mcp-config` to every start, wake and resume: one server named `facilitator` that sets the handle and
+  reads the token from `$FACILITATOR_HOME/tokens/<name>` when it starts. No token is in the file, on a command
+  line or in the session's environment any more; the agent's other MCP servers stay (no
+  `--strict-mcp-config`), and this server wins over a shared `facilitator` entry of any scope.
+- **The adapter no longer makes the shared user-scope entry** (`claude mcp add --scope user facilitator --
+  facilitator mcp`); one it made before is left alone (a person may use it).
+- **A resident's first message** now goes right after `--name`, before the agent's args: after a flag that
+  takes several values (`--add-dir`, which an agent with its own registry skills gets, or `--mcp-config`) it was
+  read as one more value and the resident never began its loop.
+
+**Rebuild** the container to get it. A resident session started under 1.15.1 is woken as it is and stays
+unattached (one line says so); run `agents reset <name>` once to start it fresh with its identity.
+
 ### [1.15.1] - 2026-11-30
 
 This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).
@@ -636,19 +670,6 @@ This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by
   now the collection's shared helper `dcf-skills.sh`, carried inside `agent-adapter-claude` (backlog
   `skills-shared-helper`). No change in behaviour: the same files, modes, folders and lines,
   checked byte for byte before and after in `split`, `shared`, `off` and forget. Nothing to do.
-
-### [1.14.1] - 2026-11-23
-
-#### Changed
-
-- **Resolved skills arrive rendered from templates** (ADR-0077, backlog `templating-build`). With
-  component-registry 1.11.0, `dcf-registry handover claude` renders the `claude` templates with
-  `minijinja-cli` and gives the `skills` verb the result instead of the view's own `skills/`. The
-  built-in base template reproduces each `SKILL.md` byte for byte, so nothing changes until a layer
-  replaces a template, changes one of its blocks or adds one (a file such as
-  `skills/<name>/checklist.md` then reaches Claude Code). A template that does not render fails
-  the hand-over before the verb runs: the skills already in place stay. The verb itself is
-  unchanged; nothing to do.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/claude-code/CHANGELOG.md).
 

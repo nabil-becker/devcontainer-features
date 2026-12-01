@@ -8,6 +8,29 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
+## [1.15.2] - 2026-12-01
+
+### Fixed
+
+- **A resident agent now attaches to the facilitator** (backlog `agents-mcp-config-token`). 1.15.1 put
+  `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in the environment of the `claude` it ran, but a background
+  session (`claude --bg`) is spawned by Claude Code's background service, which never sees that environment:
+  the facilitator MCP server refused with "no handle" and `facilitator status` showed the agent not attached.
+  `agent-adapter-claude` now gives each registered agent its own MCP config,
+  `$CLAUDE_CONFIG_DIR/agent-adapter-claude/facilitator-mcp/<name>.json` (owner-only), passed with
+  `--mcp-config` to every start, wake and resume: one server named `facilitator` that sets the handle and
+  reads the token from `$FACILITATOR_HOME/tokens/<name>` when it starts. No token is in the file, on a command
+  line or in the session's environment any more; the agent's other MCP servers stay (no
+  `--strict-mcp-config`), and this server wins over a shared `facilitator` entry of any scope.
+- **The adapter no longer makes the shared user-scope entry** (`claude mcp add --scope user facilitator --
+  facilitator mcp`); one it made before is left alone (a person may use it).
+- **A resident's first message** now goes right after `--name`, before the agent's args: after a flag that
+  takes several values (`--add-dir`, which an agent with its own registry skills gets, or `--mcp-config`) it was
+  read as one more value and the resident never began its loop.
+
+**Rebuild** the container to get it. A resident session started under 1.15.1 is woken as it is and stays
+unattached (one line says so); run `agents reset <name>` once to start it fresh with its identity.
+
 ## [1.15.1] - 2026-11-30
 
 This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).

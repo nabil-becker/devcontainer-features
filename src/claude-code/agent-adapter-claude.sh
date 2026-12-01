@@ -54,14 +54,17 @@
 #   agent-adapter-claude list       name<TAB>session id<TAB>state<TAB>folder, newest first
 #   agent-adapter-claude supports   the verbs above, one per line
 # Exit: 0 done, 1 failed, 2 bad use, 3 not supported.
-# The facilitator wiring and the prompt (1.15.1, participant 1.5.0; backlog agents-facilitator-wiring):
-# AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN (set only when the facilitator is installed and the
-# agent registered, never when it opted out) put FACILITATOR_HANDLE and FACILITATOR_TOKEN in the environment
-# of the claude process (the session's, and so its facilitator MCP server's) and nowhere else, and make the
-# shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator mcp`, no handle or token in
-# it; an entry already there is left alone). AGENT_FACILITATOR_LOOP=1 (a resident) gives a fresh start the
-# first message "go", so it calls receive by itself; a wake stays bare. AGENT_PROMPT_FILE is added as
-# --append-system-prompt-file at a fresh start (a wake keeps what Claude Code saved).
+# The facilitator wiring and the prompt (1.15.1, 1.15.2; participant 1.5.0; backlog agents-facilitator-wiring,
+# agents-mcp-config-token): AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN (set only when the
+# facilitator is installed and the agent registered, never when it opted out) give every session the
+# adapter starts, wakes or resumes --mcp-config <state>/facilitator-mcp/<handle>.json: one server named
+# facilitator (it wins over the shared user-scope entry of that name) whose command sets
+# FACILITATOR_HANDLE=<handle> and reads FACILITATOR_TOKEN from $FACILITATOR_HOME/tokens/<handle> when it
+# starts. Not the environment: a `claude --bg` session is spawned by Claude Code's background service,
+# which never sees this process's variables (1.15.1 put them there, and its residents never attached).
+# No token is in the file, on a command line or in the output. AGENT_FACILITATOR_LOOP=1 (a resident) gives a
+# fresh start the first message "go", so it calls receive by itself; a wake stays bare. AGENT_PROMPT_FILE
+# is added as --append-system-prompt-file at a fresh start (a wake keeps what Claude Code saved).
 # AGENT_MODEL (1.13.0): start-bg, new and resume run with --model <it>, in place of any --model in the
 # args (the component registry's agent definition wins, handed over by the participant component);
 # wake stays bare.
@@ -978,7 +981,7 @@ start_fresh() {
   LEFT=("$@")
   note "$NAME: $why; started fresh."
   STARTED_AS="$SNAME"
-  (cd "$FOLDER" && claude --bg --name "$SNAME" ${WARGS[@]+"${WARGS[@]}"} ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} </dev/null >&2) || die 1 "$NAME: $why, and 'claude --bg' failed."
+  (cd "$FOLDER" && claude --bg --name "$SNAME" ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} ${WARGS[@]+"${WARGS[@]}"} </dev/null >&2) || die 1 "$NAME: $why, and 'claude --bg' failed."
   WR_SID=''
   wait_running "$before"
   trace "fresh: $why" "${1:-}" "$WR_SID"
@@ -1112,6 +1115,7 @@ wake_session() {
   bare_check "$short" "$@"
   [ -z "$WHY" ] || note "$NAME: $WHY; woken as it is (the same conversation), so what differs applies at the agent's next fresh start (agents reset, or the session gone)."
   case "$WHY" in *"--add-dir $ADD_DIR"*) [ -z "$ADD_DIR" ] || note "$NAME: that session does not read its own registry skills; /add-dir $ADD_DIR in it does (ADR-0074)." ;; esac
+  case "$WHY" in *"--mcp-config $FAC_MCP"*) [ -z "$FAC_MCP" ] || note "$NAME: that session has no facilitator identity of its own (started before claude-code 1.15.2), so it is not attached; agents reset $NAME starts it fresh with one." ;; esac
   STARTED_AS="$BARE_NAME"  # the name it keeps (and the record then holds)
   clear_stale_records "$sid"
   mark_woken "$sid"
@@ -1430,13 +1434,59 @@ if [ -n "${AGENT_MODEL-}" ]; then
     fi ;;
   esac
 fi
-# (1.15.1) the prompt file and the facilitator wiring (see the header). The handle and the token leave
-# this process's variables for the claude process's environment only; the first message is added after
-# the agent's args at a fresh background start (a positional prompt must come last).
+# (1.15.1, 1.15.2) the prompt file and the facilitator wiring (see the header). The handle and the token
+# leave this process's variables and reach no claude process: the token is only the sign that the agent
+# is registered with a fresh token; the agent's MCP config reads it from its file. The first message
+# goes right after --name at a fresh background start, before the agent's args: a positional word after
+# a flag that takes several values (--mcp-config, --add-dir, --allowedTools) is taken as one of them.
 FAC_HANDLE="${AGENT_FACILITATOR_HANDLE-}" FAC_TOKEN="${AGENT_FACILITATOR_TOKEN-}"
 FAC_LOOP="${AGENT_FACILITATOR_LOOP-}" PROMPT_FILE="${AGENT_PROMPT_FILE-}"
 unset AGENT_FACILITATOR_HANDLE AGENT_FACILITATOR_TOKEN AGENT_FACILITATOR_LOOP AGENT_PROMPT_FILE
 FIRST_MSG=()
+# fac_mcp_config <handle>: write the agent's own MCP config, one stdio server named facilitator (so it
+# replaces the shared user-scope entry of that name, whose `facilitator mcp` has no handle in a
+# background session) that sets FACILITATOR_HANDLE and reads FACILITATOR_TOKEN from the token file when
+# the server starts (a token made again at a container start is never stale): no token in the file, on
+# a command line or in this script's output. It is <state>/facilitator-mcp/<handle>.json, owner-only,
+# written again only when it changes (the path stays, so the --mcp-config Claude Code saved with a
+# session still matches at a wake). FAC_MCP is its path; returns 1 (with a note) when it cannot be made.
+fac_mcp_config() {
+  local h="$1" home tf bin d f tmp body
+  home="${FACILITATOR_HOME:-/var/lib/devcontainer-features/facilitator}"
+  tf="$home/tokens/$h"
+  bin="$(command -v facilitator 2>/dev/null)" || bin=''
+  case "$bin" in /*) ;; *) bin=facilitator ;; esac
+  if ! [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || ! [[ "$tf$bin" =~ ^[A-Za-z0-9._/@+-]+$ ]]; then
+    note "$NAME: the handle or the facilitator's paths hold characters the MCP config does not take; it starts without the facilitator."
+    return 1
+  fi
+  if [ ! -e "$tf" ]; then
+    note "$NAME: no token file $tf (facilitator register $h); it starts without the facilitator."
+    return 1
+  fi
+  d="$(state_dir)/facilitator-mcp" f="$(state_dir)/facilitator-mcp/$h.json"
+  # shellcheck disable=SC2016  # $(cat ...) is for the server's sh, at its start, not for this script
+  body="$(printf '{"mcpServers":{"facilitator":{"type":"stdio","command":"sh","args":["-c","FACILITATOR_TOKEN=\\"$(cat %s)\\" || exit 1; FACILITATOR_HANDLE=%s; export FACILITATOR_HANDLE FACILITATOR_TOKEN; exec %s mcp"]}}}' "$tf" "$h" "$bin")"
+  if [ "$(cat "$f" 2>/dev/null)" != "$body" ]; then
+    tmp="$( (umask 077 && mkdir -p "$d" && mktemp "$d/.mcp.XXXXXX") 2>/dev/null)" || { note "$NAME: could not write $f; it starts without the facilitator."; return 1; }
+    if ! { printf '%s\n' "$body" > "$tmp" && mv -f "$tmp" "$f"; }; then
+      rm -f "$tmp"; note "$NAME: could not write $f; it starts without the facilitator."; return 1
+    fi
+  fi
+  chmod 600 "$f" 2>/dev/null || true
+  FAC_MCP="$f"
+}
+# before_dd <flag> <value> <args...>: BDD_ARGS is the args with <flag> <value> added at the end, or just
+# before a bare `--` (after which every word is positional).
+before_dd() {
+  local fl="$1" v="$2" a seen=''; shift 2
+  BDD_ARGS=()
+  for a in "$@"; do
+    if [ -z "$seen" ] && [ "$a" = -- ]; then BDD_ARGS+=("$fl" "$v"); seen=1; fi
+    BDD_ARGS+=("$a")
+  done
+  [ -n "$seen" ] || BDD_ARGS+=("$fl" "$v")
+}
 # has_prompt <args...>: 0 when the args end with a positional prompt (the CLI starts the session with it),
 # so the adapter sends no first message of its own. A word after a flag that takes a value is that value
 # (--model, --permission-mode, --name, ...), words after a variadic flag (--allowedTools, --add-dir, ...)
@@ -1459,20 +1509,23 @@ has_prompt() {
   done
   [ -n "$found" ]
 }
+# (1.15.2) the facilitator server reaches the session through its own MCP config file (fac_mcp_config):
+# a `claude --bg` session is spawned by Claude Code's background service, not by this process, so an
+# environment set here never reaches it (nor its MCP servers); the config file goes with --mcp-config,
+# which Claude Code saves with the session's options and puts back on a wake.
+FAC_MCP=''
 if [ -n "$FAC_HANDLE" ] && [ -n "$FAC_TOKEN" ]; then
+  case "$verb" in start-bg | wake) [ -z "$FAC_LOOP" ] || has_prompt "$@" || FIRST_MSG=("go: call the facilitator receive tool now and keep to your loop.") ;; esac
   case "$verb" in start-bg | wake | attach | resume | new)
-    export FACILITATOR_HANDLE="$FAC_HANDLE" FACILITATOR_TOKEN="$FAC_TOKEN" ;;
-  esac
-  case "$verb" in start-bg | new | resume | wake)
-    if [ "$(claude mcp get facilitator </dev/null 2>&1 | head -n 1 | cut -c1-12)" = "No MCP serve" ]; then
-      if (cd "$FOLDER" && claude mcp add --scope user facilitator -- facilitator mcp </dev/null >/dev/null 2>&1); then
-        note "$NAME: made the shared facilitator MCP entry (user scope; it names no handle or token)."
-      else
-        note "$NAME: could not make the facilitator MCP entry (claude mcp add --scope user facilitator -- facilitator mcp); it starts without it."
+    if fac_mcp_config "$FAC_HANDLE"; then
+      has_mc=''; for a in "$@"; do case "$a" in --mcp-config | --mcp-config=*) has_mc=1 ;; esac; done
+      if [ -n "$has_mc" ]; then
+        note "$NAME: its args have their own --mcp-config; the facilitator config $FAC_MCP is added beside it (keep no server named facilitator in yours)."
       fi
+      before_dd "--mcp-config" "$FAC_MCP" "$@"
+      set -- "${BDD_ARGS[@]}"
     fi ;;
   esac
-  case "$verb" in start-bg | wake) [ -z "$FAC_LOOP" ] || has_prompt "$@" || FIRST_MSG=("go: call the facilitator receive tool now and keep to your loop.") ;; esac
 fi
 unset FAC_TOKEN
 if [ -n "$PROMPT_FILE" ]; then
@@ -1541,7 +1594,7 @@ case "$verb" in
       fi
     fi
     STARTED_AS="$SNAME"
-    (cd "$FOLDER" && claude --bg --name "$SNAME" "$@" ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} </dev/null >&2) || die 1 "$NAME: 'claude --bg' failed (a folder never trusted fails with 'Workspace not trusted': run claude there once and accept)."
+    (cd "$FOLDER" && claude --bg --name "$SNAME" ${FIRST_MSG[@]+"${FIRST_MSG[@]}"} "$@" </dev/null >&2) || die 1 "$NAME: 'claude --bg' failed (a folder never trusted fails with 'Workspace not trusted': run claude there once and accept)."
     WR_SID=''
     wait_running "$before"
     trace started "" "$WR_SID" ;;

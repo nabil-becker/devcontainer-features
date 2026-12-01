@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Docker-free tests of agent-adapter-claude's facilitator wiring and prompt (claude-code 1.15.1,
-# participant 1.5.0): given AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN the adapter makes the
-# shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator mcp`, never with a handle
-# or token in it, left alone when `claude mcp get facilitator` finds it), starts claude with
-# FACILITATOR_HANDLE and FACILITATOR_TOKEN in its environment and not as an argument, adds the first
-# message for a resident (AGENT_FACILITATOR_LOOP=1) after the args, adds --append-system-prompt-file for
-# AGENT_PROMPT_FILE once, and without the variables does none of it. A fake `claude`. Part of `task lint`
+# Docker-free tests of agent-adapter-claude's facilitator wiring and prompt (claude-code 1.15.1, 1.15.2;
+# participant 1.5.0): given AGENT_FACILITATOR_HANDLE and AGENT_FACILITATOR_TOKEN the adapter writes the
+# agent's own MCP config (<state>/facilitator-mcp/<handle>.json, owner-only: one server named facilitator
+# whose command sets the handle and reads the token from $FACILITATOR_HOME/tokens/<handle> when it starts;
+# no token in it) and passes it with --mcp-config to every start, wake comparison and resume, so a
+# `claude --bg` session (spawned by Claude Code's background service, which never sees the adapter's
+# environment) gets its identity; no token in claude's environment, on any command line or in the output;
+# no shared `claude mcp add`; the first message for a resident (AGENT_FACILITATOR_LOOP=1) right after
+# --name, before every flag that takes several values; --append-system-prompt-file for AGENT_PROMPT_FILE
+# once; and without the variables none of it. A fake `claude` and a fake `facilitator`. Part of `task lint`
 # (`task test:claude-unit`). ADAPTER_SH points the test at another copy.
 set -u
 
@@ -57,32 +60,70 @@ export AGENT_ADAPTER_CLAUDE_REMOTE_CONTROL_FILE="$T/none"
 unset AGENT_MODEL AGENT_SESSION_NAME AGENT_FACILITATOR_HANDLE AGENT_FACILITATOR_TOKEN AGENT_FACILITATOR_LOOP AGENT_PROMPT_FILE FACILITATOR_HANDLE FACILITATOR_TOKEN
 repo="$T/repo"; echo 'You are @support.' > "$T/prompt.txt"
 reset() { : > "$FAKE_TABLE"; : > "$FAKE_CALLS"; : > "$FAKE_ENV"; rm -f "$FAKE_MCP"; unset FAKE_MCP_FAIL; }
+# the facilitator's home with the agent's token file, a fake facilitator that prints who `mcp` runs as,
+# and the agent's MCP config path; server_cmd is the command the config gives sh -c (JSON-unescaped)
+export FHOME="$T/fac"; export FACILITATOR_HOME="$FHOME"; mkdir -p "$FHOME/tokens"; echo tok-123 > "$FHOME/tokens/support"
+cat > "$bin/facilitator" <<'FAKE'
+#!/bin/sh
+[ "$1" = mcp ] && echo "MCP ${FACILITATOR_HANDLE-UNSET} ${FACILITATOR_TOKEN-UNSET}"
+FAKE
+chmod +x "$bin/facilitator"
+CFG="$AGENT_ADAPTER_CLAUDE_STATE/facilitator-mcp/support.json"
+server_cmd() { sed -e 's/.*"args":\["-c","//' -e 's/"\]}}}$//' -e 's/\\"/"/g' "$CFG"; }
 ad() { (cd "$T" && PATH="$bin:$PATH" agent-adapter-claude "$@" 2>&1); }
 bg_call() { grep '^--bg' "$FAKE_CALLS" | head -n 1; }
 
 reset
+GO="go: call the facilitator receive tool now and keep to your loop."
 out="$(AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_FACILITATOR_LOOP=1 AGENT_PROMPT_FILE="$T/prompt.txt" ad start-bg support "$repo" -- --model haiku)"
-check 'start-bg: the entry made once, user scope, no handle or token in it' "mcp add --scope user facilitator -- facilitator mcp" "$(grep '^mcp add' "$FAKE_CALLS")"
-check 'start-bg: args, the prompt file, then the first message last' "--bg --name support --model haiku --append-system-prompt-file $T/prompt.txt go: call the facilitator receive tool now and keep to your loop." "$(bg_call)"
-check 'start-bg: handle and token in the claude process environment' "ENV support tok-123" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
+check 'start-bg: the first message right after --name, then the args, the MCP config, the prompt file' "--bg --name support $GO --model haiku --mcp-config $CFG --append-system-prompt-file $T/prompt.txt" "$(bg_call)"
+check 'start-bg: no shared claude mcp add any more' 0 "$(grep -c '^mcp' "$FAKE_CALLS")"
+check 'start-bg: no handle or token in the claude process environment' "ENV UNSET UNSET" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
 lacks 'start-bg: the token is not an argument nor in the output' "$(cat "$FAKE_CALLS")$out" tok-123
-contains 'start-bg: says it made the entry' "$out" 'made the shared facilitator MCP entry'
+check 'the MCP config: owner-only' 600 "$(stat -c %a "$CFG")"
+lacks 'the MCP config: no token value in it' "$(cat "$CFG")" tok-123
+contains 'the MCP config: one server named facilitator' "$(cat "$CFG")" '{"mcpServers":{"facilitator":{"type":"stdio","command":"sh","args":["-c",'
+contains 'the MCP config: reads the token file when the server starts' "$(cat "$CFG")" "\$(cat $FHOME/tokens/support)"
+if command -v python3 >/dev/null 2>&1; then
+  check 'the MCP config: valid JSON' ok "$(python3 -c 'import json,sys; json.load(open(sys.argv[1])); print("ok")' "$CFG" 2>&1)"
+fi
+# run the server's command as Claude Code would (sh -c <it>), with no facilitator variables around it
+run_server() { env -u FACILITATOR_HANDLE -u FACILITATOR_TOKEN PATH="/usr/bin:/bin" sh -c "$(server_cmd)"; }
+check 'the server: started with the handle and the token read from its file' "MCP support tok-123" "$(run_server)"
+echo tok-456 > "$FHOME/tokens/support"
+check 'the server: a token made again is read at the next server start, the file unchanged' "MCP support tok-456" "$(run_server)"
+mv "$FHOME/tokens/support" "$T/away"
+check 'the server: no token file, it refuses (exit 1) and never starts facilitator mcp' "1:" "$(run_server >"$T/srv" 2>/dev/null; echo "$?:$(cat "$T/srv")")"
+mv "$T/away" "$FHOME/tokens/support"
 
-# a second start (entry there): not made again
-: > "$FAKE_CALLS"; : > "$FAKE_TABLE"
+# a second start with the same handle: the same file and path (what Claude Code saved still matches)
+: > "$FAKE_CALLS"; : > "$FAKE_TABLE"; m1="$(stat -c %Y "$CFG")"; sleep 1
 AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_FACILITATOR_LOOP=1 ad start-bg support "$repo" -- >/dev/null
-check 'an entry that is there is left alone' "" "$(grep '^mcp add' "$FAKE_CALLS")"
+check 'a second start: the config is not written again' "$m1" "$(stat -c %Y "$CFG")"
+check 'a second start: the same --mcp-config' "--bg --name support $GO --mcp-config $CFG" "$(bg_call)"
 
 # no loop: no first message; prompt already in the args: not twice
 reset
 AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_PROMPT_FILE="$T/prompt.txt" ad start-bg support "$repo" -- --append-system-prompt-file /x/own.txt >/dev/null
-check 'no loop: no first message; a prompt file in the args is not added twice' "--bg --name support --append-system-prompt-file /x/own.txt" "$(bg_call)"
+check 'no loop: no first message; a prompt file in the args is not added twice' "--bg --name support --append-system-prompt-file /x/own.txt --mcp-config $CFG" "$(bg_call)"
 
-# a failing entry does not stop the start
+# a bare -- in the args: the config goes before it (after it every word is a prompt)
 reset
-out="$(FAKE_MCP_FAIL=1 AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad start-bg support "$repo" --)"
-check 'mcp add failing: the agent still starts' 1 "$(grep -c '^--bg' "$FAKE_CALLS")"
-contains 'mcp add failing: said' "$out" 'could not make the facilitator MCP entry'
+AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad start-bg support "$repo" -- --model haiku -- do-it-now >/dev/null
+check 'a -- in the args: --mcp-config before it' "--bg --name support --model haiku --mcp-config $CFG -- do-it-now" "$(bg_call)"
+
+# no token file: a note, no config, the agent still starts
+reset; mv "$FHOME/tokens/support" "$T/away"
+out="$(AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad start-bg support "$repo" --)"
+check 'no token file: the agent still starts, without --mcp-config' "--bg --name support" "$(bg_call)"
+contains 'no token file: said' "$out" 'no token file'
+mv "$T/away" "$FHOME/tokens/support"
+
+# a handle the config does not take: said, started without it
+reset
+out="$(AGENT_FACILITATOR_HANDLE='su pport' AGENT_FACILITATOR_TOKEN=tok-123 ad start-bg support "$repo" --)"
+check 'a handle with a space: started without --mcp-config' "--bg --name support" "$(bg_call)"
+contains 'a handle with a space: said' "$out" 'characters the MCP config does not take'
 
 # a starting prompt already in the args: no first message of ours (and one after a variadic flag is not a prompt)
 GO="go: call the facilitator receive tool now and keep to your loop."
@@ -96,11 +137,12 @@ for case in 'positional after a value flag|--model haiku do-it-now|1' 'after --|
 done
 
 # without the variables: nothing
-reset
+reset; rm -rf "$AGENT_ADAPTER_CLAUDE_STATE/facilitator-mcp"
 ad start-bg support "$repo" -- --model haiku >/dev/null
 check 'no wiring: no mcp call' 0 "$(grep -c '^mcp' "$FAKE_CALLS")"
 check 'no wiring: the plain start' "--bg --name support --model haiku" "$(bg_call)"
 check 'no wiring: no variables in claude' "ENV UNSET UNSET" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
+check 'no wiring: no config written' 0 "$(find "$AGENT_ADAPTER_CLAUDE_STATE" -name '*.json' -path '*facilitator-mcp*' 2>/dev/null | wc -l)"
 
 # the prompt alone (no facilitator)
 reset
@@ -108,12 +150,29 @@ AGENT_PROMPT_FILE="$T/prompt.txt" ad start-bg support "$repo" -- >/dev/null
 check 'the prompt alone: added, no mcp call, no first message' "--bg --name support --append-system-prompt-file $T/prompt.txt" "$(bg_call)"
 check 'the prompt alone: no mcp call' 0 "$(grep -c '^mcp' "$FAKE_CALLS")"
 
-# a wake stays bare, but gets the environment (and the entry)
+# a wake stays bare: what Claude Code saved (with --mcp-config) is what the woken session gets
 reset
 printf 'b0000009\tsess-9-0000-0000-0000-000000000000\tsupport\t%s\tbackground\t0\tdone\t2001\n' "$repo" > "$FAKE_TABLE"
-AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_FACILITATOR_LOOP=1 AGENT_PROMPT_FILE="$T/prompt.txt" ad wake support "$repo" -- >/dev/null
+mkdir -p "$CLAUDE_CONFIG_DIR/jobs/b0000009" "$CLAUDE_CONFIG_DIR/projects/p"
+: > "$CLAUDE_CONFIG_DIR/projects/p/sess-9-0000-0000-0000-000000000000.jsonl"; echo '{}' >> "$CLAUDE_CONFIG_DIR/projects/p/sess-9-0000-0000-0000-000000000000.jsonl"
+printf '{"respawnFlags":["--name","support","--mcp-config","%s"]}\n' "$CFG" > "$CLAUDE_CONFIG_DIR/jobs/b0000009/state.json"
+out="$(AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 AGENT_FACILITATOR_LOOP=1 AGENT_PROMPT_FILE="$T/prompt.txt" ad wake support "$repo" --)"
 check 'wake: claude --bg --resume <id> and nothing after it' "--bg --resume sess-9-0000-0000-0000-000000000000" "$(bg_call)"
-check 'wake: handle and token in the environment' "ENV support tok-123" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
+check 'wake: no handle or token in the environment' "ENV UNSET UNSET" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
+lacks 'wake: saved with the config, no note about it' "$out" 'no facilitator identity'
+# a session started before 1.15.2 (no --mcp-config saved): woken as it is, and said
+reset
+printf 'b0000009\tsess-9-0000-0000-0000-000000000000\tsupport\t%s\tbackground\t0\tdone\t2001\n' "$repo" > "$FAKE_TABLE"
+printf '{"respawnFlags":["--name","support"]}\n' > "$CLAUDE_CONFIG_DIR/jobs/b0000009/state.json"
+out="$(AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad wake support "$repo" --)"
+check 'wake of an older session: still bare' "--bg --resume sess-9-0000-0000-0000-000000000000" "$(bg_call)"
+contains 'wake of an older session: says it has no facilitator identity and how to give it one' "$out" "agents reset support"
+
+# a foreground new gets the config too
+reset
+AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad new support "$repo" -- --model haiku >/dev/null
+contains 'new: --mcp-config on the foreground start' "$(head -n 1 "$FAKE_CALLS")" "--model haiku --mcp-config $CFG"
+check 'new: no handle or token in the environment' "ENV UNSET UNSET" "$(grep '^ENV' "$FAKE_ENV" | head -n 1)"
 
 echo
 echo "$pass passed, $fail failed"

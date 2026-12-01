@@ -51,12 +51,23 @@ page exists.
   container's environment (`containerEnv`) or in `.devcontainer/.env`. Keeping both Features for a
   while is fine: one copy is installed, and `task agents:version` and `task agents:check` print one
   line, `deprecated: use claude-code participants: true`, until the `agents` line goes.
-- **Connected to the facilitator at start (1.15.1, participant 1.5.0).** When `facilitator` is on the PATH
-  and the agent is registered (`facilitator register`, so `tokens/<name>` exists), `agents start|up` of
-  the agent makes the one shared MCP entry (`claude mcp add --scope user facilitator -- facilitator mcp`,
-  once, no handle or token in it) and starts Claude Code with `FACILITATOR_HANDLE=<name>` and
-  `FACILITATOR_TOKEN=<its token>` in its process environment, never on a command line or in a file. A
-  `resident` agent also gets the first message "go: call the facilitator receive tool now ...", so it
+- **Connected to the facilitator at start (1.15.1, 1.15.2; participant 1.5.0).** When `facilitator` is on
+  the PATH and the agent is registered (`facilitator register`, so `tokens/<name>` exists), every session of
+  the agent that `agents` starts, wakes or resumes gets its own MCP config, `--mcp-config
+  $CLAUDE_CONFIG_DIR/agent-adapter-claude/facilitator-mcp/<name>.json` (owner-only): one server named
+  `facilitator` whose command sets `FACILITATOR_HANDLE=<name>` and reads `FACILITATOR_TOKEN` from
+  `$FACILITATOR_HOME/tokens/<name>` when the server starts, so a token made again at a container start is
+  never stale, and no token is in the file, on a command line or in the CLI's environment. A server given
+  with `--mcp-config` wins over one of the same name in the user, project or local scope, so a shared
+  `facilitator` entry made by hand (for a person) does not get in the way, and the agent's other MCP servers
+  stay (no `--strict-mcp-config`). Not the environment, as 1.15.1 did: a `claude --bg` session is spawned by
+  Claude Code's background service, which never sees the variables of the process that asked for it, so a
+  resident never attached. Claude Code saves `--mcp-config` with the session's options and puts it back at a
+  wake; a session started before 1.15.2 lacks it, is woken as it is (its conversation kept) and stays
+  unattached, which one line says: `agents reset <name>` starts it fresh with its identity. A
+  `resident` agent also gets the first message "go: call the facilitator receive tool now ...", right after
+  `--name` (a word after a flag that takes several values, such as `--mcp-config` or `--add-dir`, is read as
+  one of them), so it
   starts its receive loop itself; a wake stays bare (see "Don't wake a resident session with flags"), so a
   woken conversation continues where it was. `facilitator: false` in the agent's list entry opts it out.
   A token older than the container start (the facilitator's post-start makes them again, maybe after this
