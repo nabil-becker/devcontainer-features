@@ -6,6 +6,17 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.7] - 2026-12-01
+
+**The one-line `expose` entry in NOTES now works.** `build: { policies: [private], approval: none }` was refused by
+`facilitator check` (`bad-yaml: a flow map is {key: value, ...} with plain values`), and a node whose `mesh.yml` has a
+finding runs standalone, so copying the docs cut it off the mesh. A flow map may now hold a flow list of plain values
+(`{ policies: [private, public], approval: none }`) and means the same as the block form. A nested map inside a flow
+map is still refused (use the block form). Rebuild (a hub: its image) to take it; a `mesh.yml` that already works is
+unchanged.
+- `bundleVersion` defaults to `0.9.7`; the node bundle `facilitator-bundle-v0.9.7` is pinned in `digests.txt` once the
+  release publishes it.
+
 ## [0.9.6] - 2026-12-01
 
 **A reply to a public node is no longer lost.** When a node held back a conversation from a node at copy `addressed`

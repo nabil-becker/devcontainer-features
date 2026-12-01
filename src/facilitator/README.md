@@ -18,7 +18,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.6). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.6 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.7). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.7 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -656,7 +656,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.6). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.6 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.7). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.7 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -1653,6 +1653,17 @@ CLI for real, and a leaf client otherwise; `test_http.py` and `test_http_endpoin
 
 ## Changes
 
+### [0.9.7] - 2026-12-01
+
+**The one-line `expose` entry in NOTES now works.** `build: { policies: [private], approval: none }` was refused by
+`facilitator check` (`bad-yaml: a flow map is {key: value, ...} with plain values`), and a node whose `mesh.yml` has a
+finding runs standalone, so copying the docs cut it off the mesh. A flow map may now hold a flow list of plain values
+(`{ policies: [private, public], approval: none }`) and means the same as the block form. A nested map inside a flow
+map is still refused (use the block form). Rebuild (a hub: its image) to take it; a `mesh.yml` that already works is
+unchanged.
+- `bundleVersion` defaults to `0.9.7`; the node bundle `facilitator-bundle-v0.9.7` is pinned in `digests.txt` once the
+  release publishes it.
+
 ### [0.9.6] - 2026-12-01
 
 **A reply to a public node is no longer lost.** When a node held back a conversation from a node at copy `addressed`
@@ -1671,60 +1682,6 @@ receiver gets, with the agent's policies beside it as `policies`, and a 0.9.5 no
 its image) to take it; skip 0.9.4 on a node that shares a mesh with older ones. A custom policy name still reaches an
 older node only if that node has a level of that name.
 - `bundleVersion` defaults to `0.9.5`: the Feature installs the published node bundle `facilitator-bundle-v0.9.5`
-  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
-
-### [0.9.4] - 2026-11-30
-
-**A node's trust comes from named policies in its own `mesh.yml`.** Rebuild the container (a hub: its image) to take it. A `mesh.yml`
-with no `policies:` block quietly means the starter (`private` and `public`); an existing `expose` entry that named `public` now means
-exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approval) is unpublished; consumers adopting 0.9.4 take both.
-
-#### Added
-
-- **Policies.** `policies:` in `mesh.yml` defines the node's named policies: each a group of settings (`hops`, `budget`, `rate`,
-  `copy`, `approval`, `approval_ttl`, `svid_ttl`, `max_packet`, `http_receive_wait`), with its own SLIM listener (`node.listen`)
-  and CA bundle (the domains `trust` maps to it). Policies are not ordered and have no rank. `local` is built in and means no
-  policy: the node's own agents. `trust`, `expose`, `limits` and `node.listen` name policies; a name the node does not define is
-  refused by `check` with its line. Lock one (a listener and CA bundle per policy) and lock two (the SPIFFE ID against `trust` and
-  `expose`) work for any policy. Only the node's own `mesh.yml` defines policies: a message from a sender at a policy the receiver
-  does not define is refused with the policies it has.
-- **One place for a policy's rules.** `limits:` is folded into `policies:`: a policy's approval and limits live only in its
-  `policies:` entry, and the built-in `local` takes its settings in `policies.local` (settings only, no marks). A top-level `limits:`
-  block (and `limits.local`) **still loads in 0.9.4**, merged over the matching policy, and `check` warns `limits.<name> is
-  deprecated: move it into policies.<name>` with the line; **a later version drops it**. `explain` shows the source of each value.
-- **Many-to-many exposure.** `expose: {handle: policy | [policy, ...]}` (or `{ policies: [...], approval }`): an agent is exposed
-  through one or more policies and a policy holds many agents. An agent is reachable through a policy only if exposed there.
-- **A starter.** `policies: starter` (or `include: starter` beside policies of your own, or no `policies:` block) gives `private`
-  and `public`, shipped as data (`facilitator/starters.py`), optional and subject to change. A policy of the same name replaces a
-  starter one.
-- Two marks: `stranger: true` (a policy of nodes you do not run) and `http: true` (the policy HTTP clients get).
-- `facilitator check` lists the policies; `facilitator explain` prints each policy's marks, approval and limits;
-  `node invite --policy <name>` takes any policy of the node.
-
-#### Fixed
-
-- **A message that the receiving node would refuse is refused where it is written.** A conversation shared with another node
-  whose members on this node include one not exposed through the policy that node gets from this node (for example the person
-  `you`, not exposed by default) used to be accepted here and refused only in the other node's `refused.log`, so the message
-  vanished silently. Now the write (and the opening of a group) is refused on this node, to the writer, with the reason and the
-  fix (expose it in `mesh.yml`, or leave it out of the conversation), and recorded in this node's `refused.log`. The receiver's
-  lock two is unchanged. No action needed; expose the member or drop it from the conversation when you see the refusal.
-
-#### Changed
-
-- **Reach is membership, not order.** Before, an agent exposed `public` was also reachable by `private` callers (wider covered
-  narrower). Now list every policy: `expose: jester: [private, public]`. An agent with no entry is exposed through no policy.
-- An empty `policies:` block is a node with no policies: `check` says what is missing and the node runs standalone. No `mesh.yml`
-  at all behaves as before.
-- `node join` and the pairing map the new domain to the node's own member policy (or stranger policy). `node join` refuses a
-  `mesh.yml` that exists with no `policies:` block, saying so; it never edits your policies (a new file gets none written).
-- A card lists only what is exposed through the receiver's policy; each entry's `exposure` is now the sender's list of policy names,
-  for information (the receiver does not check it). The persisted `level` key of a card and the join replies keep their name.
-- A policy that sets nothing gets the most restrictive defaults (`copy: addressed`, `approval: first-contact`, 2 hops, 1 h
-  certificates), never another policy's values. A conversation that crossed several policies gets the tightest limits of them.
-- The join endpoints are called `token` and `request` in the status file (`join_open_kinds`); per-policy CA bundle files are
-  `policy-<name>.pem` (were `level-<name>.pem`).
-- `bundleVersion` defaults to `0.9.4`: the Feature installs the published node bundle `facilitator-bundle-v0.9.4`
   (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/facilitator/CHANGELOG.md).
