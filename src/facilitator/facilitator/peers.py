@@ -301,6 +301,10 @@ class Net:
         cards = self.cards(history=True)
         return {cards[n]["card"]["facilitator"]: FACILITATOR for n in self.nodes_of(conv) if n in cards}
 
+    def refuse(self, what: str, why: str) -> None:
+        """This node's own refusal of a write (the sending node's check), in `mesh/refused.log` like the receiver's."""
+        _log_refusal(self.store, f"send {what}", why)
+
     def push(self, conv: str) -> None:
         """Queue the conversation for every other node one of its members is on (the daemon sends the whole
         register, so the queue is one marker per node and conversation)."""

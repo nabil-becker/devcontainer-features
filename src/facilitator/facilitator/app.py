@@ -735,17 +735,47 @@ class Facilitator:
                 if not self.mesh.known(r["level"]):
                     raise FacilitatorError(f"{r['handle']} is at the policy {r['level']!r}, which this node does not define "
                                            f"({self.mesh.names()}); only this node's own mesh.yml defines its policies")
-            for m in members:
-                if m in remote:
-                    continue
-                for r in remote.values():
-                    if not self.mesh.reaches(r["level"], m):
-                        raise FacilitatorError(f"{m} is not exposed through the policy {r['level']} (mesh.yml expose: "
-                                               f"{', '.join(self.mesh.exposure(m)) or 'none'}), so it cannot be in a conversation "
-                                               f"with {r['handle']}.{r['node']}")
+            why = self.unexposed_member([m for m in members if m not in remote],
+                                        {r["node"]: r["level"] for r in remote.values()})
+            if why:
+                self.net.refuse("conversation", why)
+                raise FacilitatorError(why)
         kind = "direct" if len(members) == 2 else "group"
         humans = list(self.humans()) + [m for m, r in remote.items() if r.get("kind") == "human"]
         return self.record.create(kind, members, humans, title, remote=remote, node=self.mesh.node_id)
+
+    def unexposed_member(self, locals_: list[str], nodes: dict[str, str]) -> str | None:
+        """The sending node's check (the receiver's lock two applied before anything is stored or queued): the reason
+        one of this node's members is not exposed through the policy a node of the conversation gets from this node
+        (the card it holds of this node would not list it, so it refuses every entry), or None. `nodes`: node -> policy."""
+        roster = self.state.roster()
+        for h in locals_:
+            for node, lv in sorted(nodes.items()):
+                if not self.mesh.known(lv):
+                    return (f"{node} is at the policy {lv!r}, which this node does not define ({self.mesh.names()}); "
+                            "only this node's own mesh.yml defines its policies")
+                if not self.mesh.reaches(lv, h):
+                    return (f"{h} is not exposed through the policy {lv}, the one {node} gets from this node (mesh.yml expose: "
+                            f"{', '.join(self.mesh.exposure(h)) or 'none'}), so {node} would refuse every message of this "
+                            f"conversation: expose {h} in mesh.yml or leave {h} out of the conversation")
+                if not roster.get(h, {}).get("key"):
+                    return (f"{h} is not registered here (no key), so the card {node} holds of this node does not list it: "
+                            f"facilitator register {h}, or leave {h} out of the conversation")
+        return None
+
+    def check_sendable(self, th: dict) -> None:
+        """Refuse a write into a shared conversation when a member on this node is not exposed to a node of it."""
+        if not self.net.active:
+            return
+        me = self.mesh.node_id
+        cards = self.net.cards()
+        nodes = {n: cards[n]["level"] for m in th["members"] if (n := router.split(m)[1]) and n != me and n in cards}
+        if not nodes:
+            return
+        why = self.unexposed_member([h for m in th["members"] if (h := self.local_of(m)) is not None], nodes)
+        if why:
+            self.net.refuse("write", why)
+            raise FacilitatorError(f"{why}; this message was not written")
 
     def conversations_of(self, handle: str) -> list[str]:
         out = []
@@ -776,6 +806,7 @@ class Facilitator:
         human = me in th["humans"]
         lim = self.limits_for(self.conv_level(th))
         self.addressed_rule(th, proj, me, text, to, reply_to)
+        self.check_sendable(th)
         if self.is_http(author):
             for mm in th["members"]:
                 if mm != me and not self.visible(author, router.split(mm)[0]):

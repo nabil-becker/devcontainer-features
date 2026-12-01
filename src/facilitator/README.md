@@ -437,6 +437,14 @@ a file, so the node's certificate key is a file in the volume, mode 600 (the exc
   certificate's key) binds packet keys to SPIFFE IDs, so every packet's signer has an ID: an entry signed by a key no
   admitted card binds to the principal it writes as is refused, and so is a roster entry adding such a key. A card
   or a roster older than the one held is a replay.
+- **The sender checks first.** Lock two on the receiving node refuses every entry of a shared conversation whose member on
+  the sending node its card of that node does not list, and only its own `refused.log` says so. So the sending node applies
+  the same rule before it stores or queues anything: a write (and the opening of a group) is refused when a member on this
+  node is not exposed through the policy the node of another member gets from this node, with the reason ("`you` is not
+  exposed through the policy `private`, the one `kgo-stockroom` gets from this node: expose `you` in `mesh.yml` or leave
+  `you` out of the conversation"), to the writer (MCP tool error, CLI exit 1) and into this node's `refused.log` (`send write`,
+  `send conversation`). The receiver's check stays as the second lock, for a forged or stale envelope. A person is not exposed
+  by default, and nothing adds one to a group: it is a member only when named.
 - Refusals go to `mesh/refused.log`; `facilitator check` shows the last ones ("lock two") and the TLS refusals in the
   SLIM log (a refused dialer sees only a timeout; the reason is in the dialer's log: `UnknownIssuer`,
   `CertificateRequired`, `not valid for name`).
@@ -1670,6 +1678,15 @@ exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approv
 - Two marks: `stranger: true` (a policy of nodes you do not run) and `http: true` (the policy HTTP clients get).
 - `facilitator check` lists the policies; `facilitator explain` prints each policy's marks, approval and limits;
   `node invite --policy <name>` takes any policy of the node.
+
+#### Fixed
+
+- **A message that the receiving node would refuse is refused where it is written.** A conversation shared with another node
+  whose members on this node include one not exposed through the policy that node gets from this node (for example the person
+  `you`, not exposed by default) used to be accepted here and refused only in the other node's `refused.log`, so the message
+  vanished silently. Now the write (and the opening of a group) is refused on this node, to the writer, with the reason and the
+  fix (expose it in `mesh.yml`, or leave it out of the conversation), and recorded in this node's `refused.log`. The receiver's
+  lock two is unchanged. No action needed; expose the member or drop it from the conversation when you see the refusal.
 
 #### Changed
 

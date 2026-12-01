@@ -404,6 +404,14 @@ a file, so the node's certificate key is a file in the volume, mode 600 (the exc
   certificate's key) binds packet keys to SPIFFE IDs, so every packet's signer has an ID: an entry signed by a key no
   admitted card binds to the principal it writes as is refused, and so is a roster entry adding such a key. A card
   or a roster older than the one held is a replay.
+- **The sender checks first.** Lock two on the receiving node refuses every entry of a shared conversation whose member on
+  the sending node its card of that node does not list, and only its own `refused.log` says so. So the sending node applies
+  the same rule before it stores or queues anything: a write (and the opening of a group) is refused when a member on this
+  node is not exposed through the policy the node of another member gets from this node, with the reason ("`you` is not
+  exposed through the policy `private`, the one `kgo-stockroom` gets from this node: expose `you` in `mesh.yml` or leave
+  `you` out of the conversation"), to the writer (MCP tool error, CLI exit 1) and into this node's `refused.log` (`send write`,
+  `send conversation`). The receiver's check stays as the second lock, for a forged or stale envelope. A person is not exposed
+  by default, and nothing adds one to a group: it is a member only when named.
 - Refusals go to `mesh/refused.log`; `facilitator check` shows the last ones ("lock two") and the TLS refusals in the
   SLIM log (a refused dialer sees only a timeout; the reason is in the dialer's log: `UnknownIssuer`,
   `CertificateRequired`, `not valid for name`).
