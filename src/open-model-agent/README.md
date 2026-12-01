@@ -1,7 +1,7 @@
 
 # Open-model terminal coding agent (opencode) (open-model-agent)
 
-A terminal coding agent for open-weight models, with the local runtime to run them: installs opencode (https://opencode.ai, MIT) and Ollama (https://ollama.com, MIT) as release artifacts verified by SHA-256, and points opencode at an OpenAI-compatible endpoint, by default the Ollama server this Feature starts on 127.0.0.1:11434 as the remote user at container start (a postStartCommand, never fatal). Models are never baked into the image: they are pulled at run time into OLLAMA_MODELS, a named volume that survives rebuilds, by a background pull of the configured model at first start (pullOnStart) or by task open-model-agent:pull. localRuntime: false installs no Ollama, for a workspace that points at a remote endpoint (Ollama, vLLM, LM Studio or a hosted API). The API key is read from an environment variable at run time and never written anywhere. Works when the image is built by Envbuilder or the devcontainer CLI: nothing depends on the remote user existing at install time.
+A terminal coding agent for open-weight models, with the local runtime to run them: installs opencode (https://opencode.ai, MIT) and Ollama (https://ollama.com, MIT) as release artifacts verified by SHA-256, and points opencode at an OpenAI-compatible endpoint, by default the Ollama server this Feature starts on 127.0.0.1:11434 as the remote user at container start (a postStartCommand, never fatal). Models are never baked into the image: they are pulled at run time into OLLAMA_MODELS, inside the Feature's one named volume (which also keeps opencode's own config, data, cache and state and the Feature's logs) so they survive rebuilds, by a background pull of the configured model at first start (pullOnStart) or by task open-model-agent:pull. localRuntime: false installs no Ollama, for a workspace that points at a remote endpoint (Ollama, vLLM, LM Studio or a hosted API). The API key is read from an environment variable at run time and never written anywhere. Works when the image is built by Envbuilder or the devcontainer CLI: nothing depends on the remote user existing at install time.
 
 ## Example Usage
 
@@ -23,7 +23,7 @@ A terminal coding agent for open-weight models, with the local runtime to run th
 | apiKeyEnv | Name of the environment variable the agent reads the API key from at run time. The key itself never goes in the image or the config. Leave the variable unset for a server that needs no key (a local Ollama); empty here: the config names no key variable. | string | OPEN_MODEL_API_KEY |
 | localRuntime | Install Ollama and run its server inside the container (127.0.0.1:11434, started at container start as the remote user), so the default endpoint works with no setup. The archive is about 1.7 GB and carries the GPU libraries; a GPU is used only when the container is given one, CPU works out of the box. false: install no Ollama and start nothing, for a workspace that points 'endpoint' at a remote server. | boolean | true |
 | ollamaVersion | Ollama release to install when localRuntime is true (e.g. '0.40.19', with or without a leading 'v'), or 'latest'. Pin it: a version listed in the Feature's digests.txt needs no checksum lookup; another is checked against the release's own sha256sum.txt. | string | latest |
-| pullOnStart | At container start, pull the configured 'model' in the background into the model store when the server is local and the model is missing (a one-time download, logged to ~/.local/state/open-model-agent/pull.log). false: pull it yourself with task open-model-agent:pull. Turn it off before choosing a large model. | boolean | true |
+| pullOnStart | Set false to stop the automatic model download on first start. true (default): at container start, pull the configured 'model' in the background into the model store when the server is local and the model is missing (a one-time download, logged to ~/.local/state/open-model-agent/pull.log). With false, pull it yourself with task open-model-agent:pull; do that before choosing a large model. A single start can also skip the download with OPEN_MODEL_AGENT_PULL=0 in the container environment. | boolean | true |
 
 ## How it fits
 
@@ -39,10 +39,10 @@ A terminal coding agent for open-weight models, with the local runtime to run th
 | Data | Where it lives | Storage tier |
 | --- | --- | --- |
 | Endpoint, model, key variable name | the image, the system config file | 1 git (it is built from your `devcontainer.json`) |
-| Model weights | `OLLAMA_MODELS`, a named volume `open-model-agent-models-<id>` (2 GB and up per model) | 4 working set (survive rebuilds on the volume; re-pullable) |
-| Server and pull logs | `~/.local/state/open-model-agent/` of the remote user | 4 working set |
+| Model weights | `$OPEN_MODEL_AGENT_HOME/models` (`OLLAMA_MODELS`), in the Feature's one volume (2 GB and up per model) | 4 working set (survive rebuilds on the volume; re-pullable) |
+| opencode config, data (sessions), cache, state | the remote user's `~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode`, `~/.local/state/opencode`, symlinked into the volume | 4 working set (survive rebuilds on the volume) |
+| Server and pull logs | `~/.local/state/open-model-agent/`, symlinked into the volume | 4 working set |
 | API key | the environment of the container (a Coder parameter, a secret), never this Feature | none |
-| opencode sessions and cache | the remote user's `~/.local/share/opencode` and `~/.cache/opencode` | 4 working set (survive only while the home does) |
 
 Tiers are the four of ADR 0045: 1 git, 2 shared folder, 3 personal folder, 4 working set (rebuildable only).
 
@@ -100,12 +100,13 @@ run Envbuilder's post-start script. So under Envbuilder the Feature's model volu
 mounted**, and the start hook may not run. Two fallbacks are built in: the first interactive shell
 starts the server (the `/etc/profile.d` snippet calls `open-model-agent-local start --quiet`; set
 `OPEN_MODEL_AGENT_AUTOSTART=0` to stop it), and `task open-model-agent:serve` does it by hand.
-For the model store to survive rebuilds in a Coder workspace, the **Coder template** mounts a
-volume (or the home volume's folder) and the repo points `OLLAMA_MODELS` at it, or the template
-mounts the volume at `/var/lib/devcontainer-features/open-model-agent/models`, the default path.
-The remote user must own it; `dcf-persist` hands it over at start when it can. A feature's
-`containerEnv` cannot be changed by an option (metadata is static), so `OLLAMA_MODELS` is the one
-knob: a repo's own `containerEnv` wins.
+For the volume to be there under Envbuilder, the **Coder template** mounts one named volume (or a
+folder of the home volume) at `/var/lib/devcontainer-features/open-model-agent`, the same pattern as
+every state-owning Feature of this collection (one volume per Feature); the Feature's hooks then
+link opencode's state into it and put the models in it. The remote user must own it; `dcf-persist`
+hands it over at start when it can. Without that mount the same paths are used inside the container
+filesystem and are lost on rebuild. A feature's `containerEnv` cannot be changed by an option
+(metadata is static); a repo's own `containerEnv` (`OPEN_MODEL_AGENT_HOME`, `OLLAMA_MODELS`) wins.
 
 ## Options
 
@@ -123,9 +124,11 @@ knob: a repo's own `containerEnv` wins.
   needs none. Empty: the config names no variable.
 - `localRuntime` (default `true`): install Ollama and run it in the container. `false` installs
   none of it and starts nothing; point `endpoint` at a remote server.
-- `pullOnStart` (default `true`): at start, pull `model` in the background when the server is local
-  and the model is missing. One-time, logged to `~/.local/state/open-model-agent/pull.log`. Turn it
-  off before choosing a large model, then `task open-model-agent:pull`.
+- `pullOnStart` (default `true`): set `false` to stop the automatic model download on first start.
+  On, it pulls `model` in the background when the server is local and the model is missing
+  (one-time, logged to `~/.local/state/open-model-agent/pull.log`). Turn it off before choosing a
+  large model, then `task open-model-agent:pull`. `OPEN_MODEL_AGENT_PULL=0` in the container
+  environment skips it for one start without rebuilding.
 - `ollamaVersion` (default `latest`): an Ollama release such as `0.40.19`; `latest` is resolved at
   build. The pinned list in `digests.txt` needs no lookup.
 - `version` (default `latest`): an opencode release such as `1.19.6`. `latest` is resolved once at
@@ -139,13 +142,26 @@ To add a version to `digests.txt`: `curl -sSL https://github.com/anomalyco/openc
 
 ## State
 
-The model store, `OLLAMA_MODELS` (`/var/lib/devcontainer-features/open-model-agent/models`), is a
-named volume `open-model-agent-models-${devcontainerId}` declared in the Feature's `mounts` (honoured
-by the devcontainer CLI and Docker; **not by Envbuilder**, see above), and `open-model-agent-local`
-makes it usable for the remote user at start. The volume is declared even with `localRuntime` off
-(an empty volume; metadata is static). opencode keeps its sessions and cache under the remote
-user's `~/.local/share/opencode` and `~/.cache/opencode`; a Coder home volume keeps them, a rebuilt
-image without one does not. Disk: budget 2 GB and up per model plus the 1.7 GB runtime in the image. Updates and session sharing are switched off in the config
+One named volume, `open-model-agent-${devcontainerId}`, mounted at
+`/var/lib/devcontainer-features/open-model-agent` (`OPEN_MODEL_AGENT_HOME`), declared in the
+Feature's `mounts` (honoured by the devcontainer CLI and Docker; **not by Envbuilder**, where the
+template mounts it, see above). It is declared even with `localRuntime` off (metadata is static).
+Inside it:
+
+```text
+models/            the Ollama model store (OLLAMA_MODELS)
+logs/              server and pull logs      <- ~/.local/state/open-model-agent
+opencode/config/   <- ~/.config/opencode
+opencode/data/     <- ~/.local/share/opencode   (sessions, auth)
+opencode/cache/    <- ~/.cache/opencode
+opencode/state/    <- ~/.local/state/opencode
+```
+
+`open-model-agent-local persist` (run by the post-create setup and at every start, never fatal)
+makes the volume usable for the remote user with `dcf-persist` and links the home paths into it;
+a real directory already in the home is moved in, a foreign symlink is left alone. The links are
+made at run time because the remote user may not exist at build. Disk: budget 2 GB and up per
+model plus the 1.7 GB runtime in the image. Updates and session sharing are switched off in the config
 (`OPENCODE_DISABLE_AUTOUPDATE=true` as well).
 
 ## Minimal `devcontainer.json`
@@ -225,7 +241,7 @@ there is nothing to compare for the agent (Ollama has community Features too; no
 
 #### Added
 
-- First release: [opencode](https://opencode.ai) 1.19.6 pinned (SHA-256 in `digests.txt`; other versions are checked against the digest on the release page or the `sha256` option), pointed at an OpenAI-compatible endpoint through the `endpoint`, `model` and `apiKeyEnv` options. The system-wide config is `/usr/local/share/open-model-agent/opencode.json`, found through `OPENCODE_CONFIG`; the API key is read from an environment variable at run time and never written. Updates and session sharing are off. Installs system-wide, so it works when Envbuilder or the devcontainer CLI builds the image and the remote user is created later. Tasks `open-model-agent:version`, `:check`, `:run` and `:models`. Includes the local runtime: Ollama (pinned, SHA-256 checked) installed with `localRuntime` (default on) and started as the remote user at container start on 127.0.0.1:11434, so the default endpoint works with no setup; set `localRuntime: false` for a remote endpoint. Models are never in the image: they are pulled at run time into `OLLAMA_MODELS`, a named volume (not mounted by Envbuilder, see NOTES), by `pullOnStart` (default on, background, default model `qwen3:4b`, 2.5 GB, CPU-friendly) or `task open-model-agent:pull`. Tasks `serve`, `pull` and `logs`. Add the Feature, rebuild and start; the first start downloads the model.
+- First release: [opencode](https://opencode.ai) 1.19.6 pinned (SHA-256 in `digests.txt`; other versions are checked against the digest on the release page or the `sha256` option), pointed at an OpenAI-compatible endpoint through the `endpoint`, `model` and `apiKeyEnv` options. The system-wide config is `/usr/local/share/open-model-agent/opencode.json`, found through `OPENCODE_CONFIG`; the API key is read from an environment variable at run time and never written. Updates and session sharing are off. Installs system-wide, so it works when Envbuilder or the devcontainer CLI builds the image and the remote user is created later. Tasks `open-model-agent:version`, `:check`, `:run` and `:models`. Includes the local runtime: Ollama (pinned, SHA-256 checked) installed with `localRuntime` (default on) and started as the remote user at container start on 127.0.0.1:11434, so the default endpoint works with no setup; set `localRuntime: false` for a remote endpoint. Models are never in the image: they are pulled at run time into `OLLAMA_MODELS`, inside the Feature's one volume `open-model-agent-<id>` at `/var/lib/devcontainer-features/open-model-agent`, which also keeps opencode's own config, data, cache and state and the Feature's logs through symlinks made at run time (Envbuilder does not mount it: the Coder template must, see NOTES), by `pullOnStart` (default on; `false` stops the automatic download, `OPEN_MODEL_AGENT_PULL=0` skips it for one start; background, default model `qwen3:4b`, 2.5 GB, CPU-friendly) or `task open-model-agent:pull`. Tasks `serve`, `pull` and `logs`. Add the Feature, rebuild and start; the first start downloads the model.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/open-model-agent/CHANGELOG.md).
 

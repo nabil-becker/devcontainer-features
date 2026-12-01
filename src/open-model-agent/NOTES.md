@@ -12,10 +12,10 @@
 | Data | Where it lives | Storage tier |
 | --- | --- | --- |
 | Endpoint, model, key variable name | the image, the system config file | 1 git (it is built from your `devcontainer.json`) |
-| Model weights | `OLLAMA_MODELS`, a named volume `open-model-agent-models-<id>` (2 GB and up per model) | 4 working set (survive rebuilds on the volume; re-pullable) |
-| Server and pull logs | `~/.local/state/open-model-agent/` of the remote user | 4 working set |
+| Model weights | `$OPEN_MODEL_AGENT_HOME/models` (`OLLAMA_MODELS`), in the Feature's one volume (2 GB and up per model) | 4 working set (survive rebuilds on the volume; re-pullable) |
+| opencode config, data (sessions), cache, state | the remote user's `~/.config/opencode`, `~/.local/share/opencode`, `~/.cache/opencode`, `~/.local/state/opencode`, symlinked into the volume | 4 working set (survive rebuilds on the volume) |
+| Server and pull logs | `~/.local/state/open-model-agent/`, symlinked into the volume | 4 working set |
 | API key | the environment of the container (a Coder parameter, a secret), never this Feature | none |
-| opencode sessions and cache | the remote user's `~/.local/share/opencode` and `~/.cache/opencode` | 4 working set (survive only while the home does) |
 
 Tiers are the four of ADR 0045: 1 git, 2 shared folder, 3 personal folder, 4 working set (rebuildable only).
 
@@ -73,12 +73,13 @@ run Envbuilder's post-start script. So under Envbuilder the Feature's model volu
 mounted**, and the start hook may not run. Two fallbacks are built in: the first interactive shell
 starts the server (the `/etc/profile.d` snippet calls `open-model-agent-local start --quiet`; set
 `OPEN_MODEL_AGENT_AUTOSTART=0` to stop it), and `task open-model-agent:serve` does it by hand.
-For the model store to survive rebuilds in a Coder workspace, the **Coder template** mounts a
-volume (or the home volume's folder) and the repo points `OLLAMA_MODELS` at it, or the template
-mounts the volume at `/var/lib/devcontainer-features/open-model-agent/models`, the default path.
-The remote user must own it; `dcf-persist` hands it over at start when it can. A feature's
-`containerEnv` cannot be changed by an option (metadata is static), so `OLLAMA_MODELS` is the one
-knob: a repo's own `containerEnv` wins.
+For the volume to be there under Envbuilder, the **Coder template** mounts one named volume (or a
+folder of the home volume) at `/var/lib/devcontainer-features/open-model-agent`, the same pattern as
+every state-owning Feature of this collection (one volume per Feature); the Feature's hooks then
+link opencode's state into it and put the models in it. The remote user must own it; `dcf-persist`
+hands it over at start when it can. Without that mount the same paths are used inside the container
+filesystem and are lost on rebuild. A feature's `containerEnv` cannot be changed by an option
+(metadata is static); a repo's own `containerEnv` (`OPEN_MODEL_AGENT_HOME`, `OLLAMA_MODELS`) wins.
 
 ## Options
 
@@ -96,9 +97,11 @@ knob: a repo's own `containerEnv` wins.
   needs none. Empty: the config names no variable.
 - `localRuntime` (default `true`): install Ollama and run it in the container. `false` installs
   none of it and starts nothing; point `endpoint` at a remote server.
-- `pullOnStart` (default `true`): at start, pull `model` in the background when the server is local
-  and the model is missing. One-time, logged to `~/.local/state/open-model-agent/pull.log`. Turn it
-  off before choosing a large model, then `task open-model-agent:pull`.
+- `pullOnStart` (default `true`): set `false` to stop the automatic model download on first start.
+  On, it pulls `model` in the background when the server is local and the model is missing
+  (one-time, logged to `~/.local/state/open-model-agent/pull.log`). Turn it off before choosing a
+  large model, then `task open-model-agent:pull`. `OPEN_MODEL_AGENT_PULL=0` in the container
+  environment skips it for one start without rebuilding.
 - `ollamaVersion` (default `latest`): an Ollama release such as `0.40.19`; `latest` is resolved at
   build. The pinned list in `digests.txt` needs no lookup.
 - `version` (default `latest`): an opencode release such as `1.19.6`. `latest` is resolved once at
@@ -112,13 +115,26 @@ To add a version to `digests.txt`: `curl -sSL https://github.com/anomalyco/openc
 
 ## State
 
-The model store, `OLLAMA_MODELS` (`/var/lib/devcontainer-features/open-model-agent/models`), is a
-named volume `open-model-agent-models-${devcontainerId}` declared in the Feature's `mounts` (honoured
-by the devcontainer CLI and Docker; **not by Envbuilder**, see above), and `open-model-agent-local`
-makes it usable for the remote user at start. The volume is declared even with `localRuntime` off
-(an empty volume; metadata is static). opencode keeps its sessions and cache under the remote
-user's `~/.local/share/opencode` and `~/.cache/opencode`; a Coder home volume keeps them, a rebuilt
-image without one does not. Disk: budget 2 GB and up per model plus the 1.7 GB runtime in the image. Updates and session sharing are switched off in the config
+One named volume, `open-model-agent-${devcontainerId}`, mounted at
+`/var/lib/devcontainer-features/open-model-agent` (`OPEN_MODEL_AGENT_HOME`), declared in the
+Feature's `mounts` (honoured by the devcontainer CLI and Docker; **not by Envbuilder**, where the
+template mounts it, see above). It is declared even with `localRuntime` off (metadata is static).
+Inside it:
+
+```text
+models/            the Ollama model store (OLLAMA_MODELS)
+logs/              server and pull logs      <- ~/.local/state/open-model-agent
+opencode/config/   <- ~/.config/opencode
+opencode/data/     <- ~/.local/share/opencode   (sessions, auth)
+opencode/cache/    <- ~/.cache/opencode
+opencode/state/    <- ~/.local/state/opencode
+```
+
+`open-model-agent-local persist` (run by the post-create setup and at every start, never fatal)
+makes the volume usable for the remote user with `dcf-persist` and links the home paths into it;
+a real directory already in the home is moved in, a foreign symlink is left alone. The links are
+made at run time because the remote user may not exist at build. Disk: budget 2 GB and up per
+model plus the 1.7 GB runtime in the image. Updates and session sharing are switched off in the config
 (`OPENCODE_DISABLE_AUTOUPDATE=true` as well).
 
 ## Minimal `devcontainer.json`

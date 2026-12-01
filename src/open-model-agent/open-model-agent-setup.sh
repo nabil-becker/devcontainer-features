@@ -2,6 +2,8 @@
 # open-model-agent-setup: post-create hook and `task open-model-agent:check`. Runs as the remote user.
 # Reports what the agent will use: config file, endpoint, model, whether the key variable is set (never
 # its value) and whether the endpoint answers. Changes nothing and is never fatal.
+# The Feature's volume and the links into it (also done at every start).
+command -v open-model-agent-local >/dev/null 2>&1 && open-model-agent-local persist
 conf="${OPENCODE_CONFIG:-/usr/local/share/open-model-agent/opencode.json}"
 
 if [ ! -r "$conf" ]; then

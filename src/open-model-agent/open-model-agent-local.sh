@@ -6,6 +6,9 @@
 #                                              configured model in the background when pullOnStart
 #                                              is on. Idempotent; the postStartCommand, the
 #                                              interactive-shell fallback and `task ...:serve`.
+#   open-model-agent-local persist [--quiet]   make the Feature's one volume usable and link the user's
+#                                              opencode state and this Feature's logs into it (below).
+#                                              `start` and the post-create setup call it first.
 #   open-model-agent-local pull [model]        pull a model in the foreground (default: the
 #                                              configured one), starting the server first.
 #
@@ -29,12 +32,51 @@ quiet=false
 model=""
 for a in "$@"; do
   case "$a" in
-    start | pull) cmd="$a" ;;
+    start | pull | persist) cmd="$a" ;;
     --quiet) quiet=true ;;
     *) model="$a" ;;
   esac
 done
 say() { [ "$quiet" = true ] || echo "open-model-agent: $*"; }
+
+root="${OPEN_MODEL_AGENT_HOME:-/var/lib/devcontainer-features/open-model-agent}"
+
+# The Feature's one volume is $root (open-model-agent-<id> in the Feature's mounts, or whatever the
+# template mounts there). It holds the model store ($root/models) and, through the symlinks below,
+# opencode's own config, data, cache and state and this Feature's logs, which live under the remote
+# user's home, so they survive a rebuild. Never fatal; a user's real directory is moved in, a
+# foreign symlink is left alone.
+persist_state() {
+  [ -n "${HOME:-}" ] || return 0
+  if [ "$quiet" = true ]; then dcf-persist --label open-model-agent "$root" >/dev/null 2>&1; else dcf-persist --label open-model-agent "$root"; fi
+  if [ ! -w "$root" ]; then say "$root is not writable; opencode's state stays in the home"; return 0; fi
+  local pair src dst
+  for pair in \
+    "$HOME/.config/opencode:$root/opencode/config" \
+    "$HOME/.local/share/opencode:$root/opencode/data" \
+    "$HOME/.cache/opencode:$root/opencode/cache" \
+    "$HOME/.local/state/opencode:$root/opencode/state" \
+    "$HOME/.local/state/open-model-agent:$root/logs"; do
+    src="${pair%%:*}"
+    dst="${pair#*:}"
+    mkdir -p "$dst" "$(dirname "$src")" 2>/dev/null || continue
+    if [ -L "$src" ]; then continue; fi
+    if [ -d "$src" ]; then
+      find "$src" -mindepth 1 -maxdepth 1 -exec mv -n {} "$dst"/ \; 2>/dev/null
+      rmdir "$src" 2>/dev/null || continue
+    elif [ -e "$src" ]; then
+      continue
+    fi
+    ln -s "$dst" "$src"
+  done
+  mkdir -p "$root/models" 2>/dev/null
+}
+
+if [ "$cmd" = persist ]; then
+  persist_state
+  exit 0
+fi
+persist_state
 
 if [ "$LOCAL_RUNTIME" != true ]; then
   say "the local runtime is off (localRuntime: false); nothing to start"
