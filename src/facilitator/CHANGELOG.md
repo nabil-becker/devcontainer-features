@@ -12,6 +12,8 @@ here; `task lint` fails when the entry is missing.
 (a message without its route yet), it also dropped the push the route entry queued a moment later, so the reply never
 went out. The outbox now keeps a push queued while it was checking. Rebuild (a hub: its image) to take it; nothing else
 changes.
+- `bundleVersion` defaults to `0.9.6`: the Feature installs the published node bundle `facilitator-bundle-v0.9.6`
+  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 ## [0.9.5] - 2026-12-01
 
