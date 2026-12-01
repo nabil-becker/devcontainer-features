@@ -422,4 +422,24 @@ def test_directory_per_role():
         e.close()
 
 
+def test_a_one_line_expose_entry_with_policies_means_the_block_form():
+    from facilitator import yamlite
+    block = yamlite.parse("expose:\n  support:\n    policies: [private]\n    approval: none\n", "m")
+    one = yamlite.parse("expose:\n  support: { policies: [private], approval: none }\n", "m")
+    assert one == block == {"expose": {"support": {"policies": ["private"], "approval": "none"}}}
+    two = yamlite.parse("expose:\n  build: { policies: [private, public], approval: none }\n", "m")
+    assert two["expose"]["build"] == {"policies": ["private", "public"], "approval": "none"}
+    assert yamlite.parse("x: { policies: [a] }\n", "m") == {"x": {"policies": ["a"]}}
+
+
+def test_a_nested_map_or_list_in_a_flow_map_is_still_refused():
+    from facilitator import yamlite
+    for bad in ("x: { a: { b: c } }", "x: { a: [{b: c}] }", "x: { a: [[b], c] }", "x: { a: [b }"):
+        try:
+            yamlite.parse(bad + "\n", "m")
+        except yamlite.YamlError:
+            continue
+        raise AssertionError(f"accepted: {bad}")
+
+
 helpers.run_tests(globals())
