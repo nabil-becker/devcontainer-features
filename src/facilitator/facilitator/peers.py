@@ -463,7 +463,9 @@ class Daemon:
             exp = self.mesh.exposure(h)
             if not self.mesh.reaches(lv, h):
                 continue                        # an agent not exposed through the receiver's policy is not shown to it
-            parts.append({"handle": h, "key": ident["key"], "kind": ident["kind"], "exposure": list(exp),
+            # `exposure` stays one name, the receiver's policy (what 0.9.0-0.9.3 require: one of their levels, at least
+            # as wide as the card's); the agent's policies travel as `policies` (0.9.5; for information only)
+            parts.append({"handle": h, "key": ident["key"], "kind": ident["kind"], "exposure": lv, "policies": list(exp),
                           "description": ident.get("description", ""), "skills": ident.get("skills", []),
                           **({"cid": ident["cid"]} if ident.get("cid") else {}),
                           **({"badge": ident["badge"]} if isinstance(ident.get("badge"), str) and ident["badge"] else {})})

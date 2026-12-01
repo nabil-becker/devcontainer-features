@@ -335,10 +335,15 @@ def check_card(card: dict, m: "mesh_mod.Mesh", bundles: dict[str, Path], revoked
     if not verify_bytes(info["pubkey_pem"], canonical(body), card.get("sig", "")):
         return False, "", "the card's signature is not its certificate key's"
     for p in card.get("participants", []):
-        ex = p.get("exposure")
-        if not mesh_mod.HANDLE_RE.fullmatch(str(p.get("handle", ""))) or not isinstance(ex, list) \
-                or not all(isinstance(x, str) for x in ex):
-            return False, "", f"a participant entry is malformed (exposure is the sender's list of policy names): {p!r}"
+        # `exposure`: one policy name (0.9.0-0.9.3, and 0.9.5 on: the receiver's policy) or a list of names (0.9.4);
+        # `policies`: the sender's list (0.9.5). For information only: the owning node applies the reach rule.
+        ex, pol = p.get("exposure"), p.get("policies", [])
+        names = [ex] if isinstance(ex, str) else ex
+        if not mesh_mod.HANDLE_RE.fullmatch(str(p.get("handle", ""))) \
+                or not isinstance(names, list) or not all(isinstance(x, str) for x in names) \
+                or not isinstance(pol, list) or not all(isinstance(x, str) for x in pol):
+            return False, "", (f"a participant entry is malformed (exposure is a policy name or a list of them, "
+                               f"policies a list): {p!r}")
         if "badge" in p and not (isinstance(p["badge"], str) and len(p["badge"]) <= 8192):
             return False, "", f"a participant's badge is malformed (an opaque string up to 8 KiB): {p.get('handle')}"
     return True, level, why
