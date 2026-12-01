@@ -6,6 +6,13 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.6] - 2026-12-01
+
+**A reply to a public node is no longer lost.** When a node held back a conversation from a node at copy `addressed`
+(a message without its route yet), it also dropped the push the route entry queued a moment later, so the reply never
+went out. The outbox now keeps a push queued while it was checking. Rebuild (a hub: its image) to take it; nothing else
+changes.
+
 ## [0.9.5] - 2026-12-01
 
 **0.9.4 and older nodes refused each other's cards; 0.9.5 talks to both.** 0.9.4 changed a card's `exposure` from one

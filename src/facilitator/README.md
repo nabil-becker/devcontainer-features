@@ -18,7 +18,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.5). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.5 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.6). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.6 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -656,7 +656,7 @@ The communication layer between agents of any vendor running in the devcontainer
 | installTaskfile | Install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under facilitator: in a root Taskfile that includes /usr/local/share/go-task/features.yml (the go-task Feature). | boolean | true |
 | backend | What carries the directory and delivery: agntcy (the AGNTCY Agent Directory and SLIM). lean (packet-relay) is refused in this version: not yet, slice 5. FACILITATOR_BACKEND overrides. | string | agntcy |
 | mode | node (the default): the whole bundle, and the Directory, the SLIM node and the facilitator's ssh-agent run here (autostart). leaf: the thin client only (facilitator mcp and what it needs; no slimctl): no daemon is started, infra up and node run are refused; a leaf reaching a node over the network is not built yet (slice N3 built hubs and spokes). FACILITATOR_MODE. | string | node |
-| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.5). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.5 |
+| bundleVersion | The facilitator node bundle to install (a release asset of this repository, facilitator-bundle-v<version>), verified against the SHA-256 pinned in digests.txt. latest means the bundle this Feature version was made with (0.9.6). With no pin for it, the bundle is built from the Feature's own source, every upstream download checked against the SHA-256 pinned in bundle-build.sh. | string | 0.9.6 |
 | dirVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes dirctl's version (1.9.1); 1.9.1 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | slimVersion | Deprecated in 0.3.0 (removed in 1.0.0): use bundleVersion. The bundle fixes slimctl's version (3.4.6); 3.4.6 or latest are accepted, with a deprecation line from install, version and check, and any other version is refused. | string | - |
 | hopLimit | Hops since the message that began the chain (a person's later messages count too) before the conversation pauses; a person's continue resumes it. The default of the local and private trust levels; mesh.yml limits override it per level. FACILITATOR_HOP_LIMIT. | string | 6 |
@@ -1653,6 +1653,13 @@ CLI for real, and a leaf client otherwise; `test_http.py` and `test_http_endpoin
 
 ## Changes
 
+### [0.9.6] - 2026-12-01
+
+**A reply to a public node is no longer lost.** When a node held back a conversation from a node at copy `addressed`
+(a message without its route yet), it also dropped the push the route entry queued a moment later, so the reply never
+went out. The outbox now keeps a push queued while it was checking. Rebuild (a hub: its image) to take it; nothing else
+changes.
+
 ### [0.9.5] - 2026-12-01
 
 **0.9.4 and older nodes refused each other's cards; 0.9.5 talks to both.** 0.9.4 changed a card's `exposure` from one
@@ -1717,22 +1724,6 @@ exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approv
   `policy-<name>.pem` (were `level-<name>.pem`).
 - `bundleVersion` defaults to `0.9.4`: the Feature installs the published node bundle `facilitator-bundle-v0.9.4`
   (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
-
-### [0.9.3] - 2026-11-30
-
-0.9.2 is the number already released; this is the next. Consumers adopt nothing unless they use the map form: a `mesh.yml`
-with plain `expose` entries behaves exactly as before. Rebuild the container only to take it.
-
-#### Added
-
-- **A per-agent approval.** `expose.<handle>` accepts `{ level, approval }` besides the level string. The receiving node
-  applies that approval to what other nodes send that agent (`none`, `first-contact`, `every-message`, `per-conversation`),
-  while every other agent keeps its level's `limits.<level>.approval`. Example: `support: { level: private, approval: none }`
-  under `limits.private.approval: every-message`. An agent may relax or tighten its level; `none` is refused at `public`, and
-  `approval` on a `local` entry is refused (`facilitator check`).
-- `facilitator check` lists each exposed agent's effective approval and its source; `facilitator explain <handle>` shows it.
-- **Audit.** A message an agent's own approval let through where its level would have held it is a `message-no-approval` entry
-  of the audit register, and `facilitator verify` prints `no approval: agent override, <handle>` under it.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/facilitator/CHANGELOG.md).
 

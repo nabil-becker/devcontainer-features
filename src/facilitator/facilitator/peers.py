@@ -899,7 +899,10 @@ class Daemon:
                     stamp = f.stat().st_mtime
                     data = await asyncio.to_thread(self.entries_envelope, d.name, f.name)
                     if data is None:
-                        f.unlink(missing_ok=True)
+                        # withheld (or nothing to send): drop the marker only if no write re-queued it meanwhile; a route
+                        # entry written just after its message makes the register sendable, and its push must not be lost
+                        if f.exists() and f.stat().st_mtime == stamp:
+                            f.unlink(missing_ok=True)
                         continue
                     if await self.send(d.name, data):
                         if f.exists() and f.stat().st_mtime == stamp:
