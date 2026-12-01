@@ -26,3 +26,5 @@ dff416c39d5b7b318c8ef87dac67ed2db294fdfd0f02c796ba55f13acec1b7d5  facilitator-0.
 314398dabffaecfa55877284904621e17ec1c84c936e670475307f7d27fef55a  facilitator-0.9.5-linux-arm64.tar.gz
 33516eaa665a2a0e767d6bc989efe1aa4c9f82f46ca790e583ccc920ba6b8e4b  facilitator-0.9.6-linux-amd64.tar.gz
 691136ff67f80bd21ac9b955730889e3ba0eb222a2a6f45b78785e212c89c528  facilitator-0.9.6-linux-arm64.tar.gz
+854561e00456b2ce9b1dbdf4abb57b29adf01bb87bf78a9bffdf7e7b28d5a9cc  facilitator-0.9.7-linux-amd64.tar.gz
+fc2257117a8fefd8f3f3d628bd248a8a2f43b8dcb497821e77b8c79e40b642d1  facilitator-0.9.7-linux-arm64.tar.gz
