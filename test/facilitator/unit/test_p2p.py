@@ -563,6 +563,38 @@ def test_revoke_cuts_a_public_node_off_and_rotates_the_secret_to_the_nodes_that_
         e.close()
 
 
+def test_a_withheld_envelope_keeps_a_push_queued_while_it_was_checked():
+    """The outbox drops a withheld conversation's marker only when no write re-queued it meanwhile: a route entry
+    written just after its message must still be sent (the p2p flow's lost answer to a public node)."""
+    import asyncio
+    e = env_with(PEER_A)
+    try:
+        d = peers.Daemon(e.fac())
+        box = d.store.outbox / "pub-1"
+        box.mkdir(parents=True, exist_ok=True)
+        marker = box / "c-0000000000000001"
+        marker.write_text("t0\n")
+        os.utime(marker, (1_000_000, 1_000_000))
+        calls = []
+
+        def withheld_then_requeued(node, conv):
+            calls.append(conv)
+            if len(calls) == 1:
+                marker.write_text("t1\n")                           # the route entry's push, while this one is checked
+            d.stop = True
+            return None
+        d.entries_envelope = withheld_then_requeued
+        asyncio.run(d.outbox())
+        assert marker.exists(), "a push queued while the envelope was checked was dropped"
+        # with nothing new queued, a withheld marker is dropped as before
+        d.stop = False
+        os.utime(marker, (1_000_000, 1_000_000))
+        asyncio.run(d.outbox())
+        assert not marker.exists(), "a withheld marker with nothing new stayed queued"
+    finally:
+        e.close()
+
+
 def test_the_commands_that_decide_are_refused_inside_an_agents_job():
     e = env_with(PEER_A)
     try:
