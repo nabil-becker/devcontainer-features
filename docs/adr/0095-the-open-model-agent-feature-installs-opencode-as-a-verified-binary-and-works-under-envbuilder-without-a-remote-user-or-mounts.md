@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | proposed |
+| **Status** | accepted (the Operator, 2026-12-01: local models are the goal, so Ollama is part of the Feature; version 0.1.0; keep opencode's `provider` key; the model downloads automatically with a flag to stop it; one cache volume) |
 | **Date** | 2026-12-01 |
 | **Deciders** | the Operator; proposed by the host session |
 
@@ -32,14 +32,18 @@ fallback in the profile snippet, both idempotent and never fatal.
 
 A local runtime is part of the Feature and on by default: Ollama, pinned with SHA-256 and installed
 to `/usr/local`, started by `open-model-agent-local start`, with the model store at
-`OLLAMA_MODELS` (a Feature volume under the devcontainer CLI). `localRuntime: false` installs and
-starts nothing. The default model is `qwen3:4b`, and `pullOnStart` is on, pulling only for a local
-endpoint. Because Envbuilder ignores `mounts`, persisting the store there is the consuming
-template's job, through a volume and `OLLAMA_MODELS`.
+`OLLAMA_MODELS`. `localRuntime: false` installs and starts nothing. The default model is
+`qwen3:4b`, and `pullOnStart` is on (pulling only for a local endpoint); `pullOnStart: false`, or
+`OPEN_MODEL_AGENT_PULL=0` for one start, stops it.
+
+Like every Feature here, it has one named volume, `open-model-agent-${devcontainerId}` at
+`/var/lib/devcontainer-features/open-model-agent` (`OPEN_MODEL_AGENT_HOME`): the models, the logs,
+and opencode's config, data, cache and state, linked from the remote user's home at start. Because
+Envbuilder ignores `mounts`, mounting that one path is the consuming template's job.
 
 ## Options considered
 
-### Option 1: opencode, with an optional local Ollama (chosen)
+### Option 1: opencode, with a local Ollama on by default (chosen)
 
 One binary per platform, no Node or Python to pin, and any OpenAI-compatible endpoint is only
 configuration. The local runtime makes a first run work with no endpoint at all.
