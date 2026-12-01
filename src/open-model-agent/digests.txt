@@ -1,0 +1,6 @@
+# sha256 of opencode release tarballs, "<digest>  <asset name>", one per line. These are the digests
+# GitHub records for the assets (opencode publishes no checksums file); each was also recomputed
+# from a download. install.sh checks this file first, so a pinned version needs no network lookup.
+# Add a version with the one-liner in NOTES.md.
+47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057  opencode-linux-x64.tar.gz@1.19.6
+5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac  opencode-linux-arm64.tar.gz@1.19.6

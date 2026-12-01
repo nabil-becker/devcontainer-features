@@ -19,6 +19,8 @@ check "openbao-setup" command -v openbao-setup
 check "velero" velero version --client-only
 check "kustomize" kustomize version
 check "kubeconform" kubeconform -v
+check "opencode" opencode --version
+check "open-model-agent-setup" command -v open-model-agent-setup
 check "argocd" argocd version --client --short
 check "dsc" dsc --version
 check "dsc resources discoverable" bash -c "dsc resource list | grep -q Microsoft"
@@ -69,8 +71,8 @@ check "ssh-agent key volume present" test -d /var/lib/devcontainer-features/ssh-
 
 registry=/usr/local/share/go-task/features.yml
 # shellcheck disable=SC2016  # expansion is meant to happen inside the inner bash
-check "registry lists every Feature" bash -c 'for f in common go-task claude-code agents devcontainer-cli coder-cli openbao velero kustomize kubeconform argocd dsc git gh ssh-agent cloud-folder az kube-state phi-check audio sign-packet register-engine packet-relay component-registry facilitator copilot; do grep -q "^  $f:" /usr/local/share/go-task/features.yml || { echo "missing $f"; exit 1; }; done'
-check "feature tasks resolve through the registry" bash -c "task -t $registry --list-all | grep -c -E '^\\* (dsc:get|velero:backups|kustomize:build:all|argocd:apps|openbao:status|coder-cli:workspaces|claude-code:host|agents:list|devcontainer-cli:version|kubeconform:validate:kustomize|go-task:registered|git:setup|gh:status|ssh-agent:check|cloud-folder:status|az:account|kube-state:contexts|phi-check:check|audio:check|common:persist|sign-packet:check|register-engine:types|packet-relay:status|component-registry:resolve|facilitator:check|copilot:version):' | grep -qx 26"
+check "registry lists every Feature" bash -c 'for f in common go-task claude-code agents devcontainer-cli coder-cli openbao velero kustomize kubeconform argocd dsc git gh ssh-agent cloud-folder az kube-state phi-check audio sign-packet register-engine packet-relay component-registry facilitator copilot open-model-agent; do grep -q "^  $f:" /usr/local/share/go-task/features.yml || { echo "missing $f"; exit 1; }; done'
+check "feature tasks resolve through the registry" bash -c "task -t $registry --list-all | grep -c -E '^\\* (dsc:get|velero:backups|kustomize:build:all|argocd:apps|openbao:status|coder-cli:workspaces|claude-code:host|agents:list|devcontainer-cli:version|kubeconform:validate:kustomize|go-task:registered|git:setup|gh:status|ssh-agent:check|cloud-folder:status|az:account|kube-state:contexts|phi-check:check|audio:check|common:persist|sign-packet:check|register-engine:types|packet-relay:status|component-registry:resolve|facilitator:check|copilot:version|open-model-agent:version):' | grep -qx 27"
 check "feature task runs" task -t "$registry" dsc:version
 check "registered list task" bash -c "task -t $registry go-task:registered | grep -qx dsc"
 

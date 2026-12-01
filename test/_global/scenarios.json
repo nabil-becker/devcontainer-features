@@ -31,7 +31,8 @@
       "packet-relay": {},
       "component-registry": {},
       "facilitator": {},
-      "copilot": {}
+      "copilot": {},
+      "open-model-agent": {}
     },
     "remoteUser": "vscode"
   }

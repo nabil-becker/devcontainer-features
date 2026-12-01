@@ -1,0 +1,29 @@
+# Tasks contributed by the open-model-agent Feature (namespace: open-model-agent).
+version: '3'
+
+tasks:
+  version:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Show the installed opencode version.'
+    cmds:
+      - opencode --version
+
+  check:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Report the config file, endpoint, default model, whether the API key variable is set (never its value) and whether the endpoint answers. Changes nothing.'
+    silent: true
+    cmds:
+      - open-model-agent-setup
+
+  run:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Start the terminal coding agent in the current directory. Extra arguments after --.'
+    interactive: true
+    cmds:
+      - opencode {{.CLI_ARGS}}
+
+  models:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'List the models opencode knows, including the one this Feature configures for the endpoint.'
+    cmds:
+      - opencode models {{.CLI_ARGS}}

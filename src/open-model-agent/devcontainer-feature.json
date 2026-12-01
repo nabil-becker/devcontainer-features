@@ -1,0 +1,49 @@
+{
+  "id": "open-model-agent",
+  "version": "0.1.0",
+  "name": "Open-model terminal coding agent (opencode)",
+  "description": "A terminal coding agent for open-weight models: installs opencode (https://opencode.ai, MIT) as a release binary at /usr/local/bin/opencode, verified against a pinned or release-page SHA-256, and points it at an OpenAI-compatible endpoint (Ollama, vLLM, LM Studio or a hosted open-model API) through a system-wide config built from the endpoint and model options. The API key is read from an environment variable at run time and never written anywhere. Installs no model runtime and downloads no weights. Works when the image is built by Envbuilder or the devcontainer CLI: nothing depends on the remote user existing at install time.",
+  "documentationURL": "https://github.com/nabil-becker/devcontainer-features/tree/main/src/open-model-agent",
+  "licenseURL": "https://github.com/nabil-becker/devcontainer-features/blob/main/LICENSE",
+  "options": {
+    "installTaskfile": {
+      "type": "boolean",
+      "default": true,
+      "description": "Also install this Feature's Taskfile into /usr/local/share/go-task/includes.d so its tasks appear under the <id>: namespace of a root Taskfile that includes /usr/local/share/go-task/features.yml (see the go-task Feature)."
+    },
+    "version": {
+      "type": "string",
+      "default": "latest",
+      "description": "opencode release to install (e.g. '1.19.6', with or without a leading 'v'), or 'latest'. Pin it: a pinned version listed in the Feature's digests.txt needs no network lookup for its checksum."
+    },
+    "sha256": {
+      "type": "string",
+      "default": "",
+      "description": "Expected sha256 of the release tarball for this platform. When empty, the digest comes from the Feature's pinned list (digests.txt) or, for other versions, from the release page on github.com."
+    },
+    "endpoint": {
+      "type": "string",
+      "default": "http://localhost:11434/v1",
+      "description": "Base URL of the OpenAI-compatible API the agent talks to, ending in /v1: Ollama (http://<host>:11434/v1), vLLM (http://<host>:8000/v1), LM Studio (http://<host>:1234/v1) or a hosted open-model API. Written to the system config, not a secret. Inside a container, 'localhost' is the container itself, so name the host or service that runs the model."
+    },
+    "model": {
+      "type": "string",
+      "default": "qwen3-coder",
+      "description": "Model name exactly as the endpoint knows it (for Ollama the tag, e.g. 'qwen3-coder'). The agent's default model. Needs tool-calling support. Empty: no default is set and the agent's /models picker is used."
+    },
+    "apiKeyEnv": {
+      "type": "string",
+      "default": "OPEN_MODEL_API_KEY",
+      "description": "Name of the environment variable the agent reads the API key from at run time. The key itself never goes in the image or the config. Leave the variable unset for a server that needs no key (a local Ollama); empty here: the config names no key variable."
+    }
+  },
+  "containerEnv": {
+    "OPENCODE_CONFIG": "/usr/local/share/open-model-agent/opencode.json",
+    "OPENCODE_DISABLE_AUTOUPDATE": "true"
+  },
+  "postCreateCommand": "open-model-agent-setup",
+  "installsAfter": [
+    "ghcr.io/nabil-becker/devcontainer-features/go-task",
+    "ghcr.io/devcontainers/features/common-utils"
+  ]
+}
