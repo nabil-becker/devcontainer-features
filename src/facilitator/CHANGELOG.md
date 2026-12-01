@@ -57,6 +57,8 @@ exposed through `public` **only** (see Changed). Version 0.9.3 (per-agent approv
   certificates), never another policy's values. A conversation that crossed several policies gets the tightest limits of them.
 - The join endpoints are called `token` and `request` in the status file (`join_open_kinds`); per-policy CA bundle files are
   `policy-<name>.pem` (were `level-<name>.pem`).
+- `bundleVersion` defaults to `0.9.4`: the Feature installs the published node bundle `facilitator-bundle-v0.9.4`
+  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 ## [0.9.3] - 2026-11-30
 
