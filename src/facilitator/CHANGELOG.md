@@ -6,6 +6,15 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.5] - 2026-12-01
+
+**0.9.4 and older nodes refused each other's cards; 0.9.5 talks to both.** 0.9.4 changed a card's `exposure` from one
+level name to a list, which 0.9.0-0.9.3 refuse, and 0.9.4 refused the single name older nodes send, so a mesh with both
+split (lock two: "a participant entry is malformed"). A 0.9.5 card sends `exposure` as one name again, the policy the
+receiver gets, with the agent's policies beside it as `policies`, and a 0.9.5 node accepts either form. Rebuild (a hub:
+its image) to take it; skip 0.9.4 on a node that shares a mesh with older ones. A custom policy name still reaches an
+older node only if that node has a level of that name.
+
 ## [0.9.4] - 2026-11-30
 
 **A node's trust comes from named policies in its own `mesh.yml`.** Rebuild the container (a hub: its image) to take it. A `mesh.yml`

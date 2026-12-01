@@ -401,8 +401,10 @@ and domains ("workstation", "intranet", "vpn"); nothing says one is above anothe
 of its lineage; with more than one policy there is no widest, so the tightest of each of hops, budget and rate applies.
 
 **What a card shows.** A node's card for a receiver lists only the agents exposed through the policy the receiver's domain has *here*;
-each entry carries the sender's own list of policy names, for information only: the receiver cannot read another node's policy names
-and does not check them. The reach rule is applied by the node that owns the agent, on the policy its own `trust` gives the sender.
+each entry carries `exposure`, the receiver's policy as one name, and `policies`, the sender's own list of policy names, both for
+information only: the receiver cannot read another node's policy names and does not check them. (`exposure` stays one name so that
+0.9.0-0.9.3 nodes, which require one of their levels there, admit the card; 0.9.4 sent a list and split mixed meshes. A 0.9.5 node
+accepts a name or a list.) The reach rule is applied by the node that owns the agent, on the policy its own `trust` gives the sender.
 A message from a sender whose policy this node does not define is refused with the policies it has.
 
 **The top-level `preset:`** (`solo`, `team`, `open`) is unchanged but does not touch policies: it still refuses a role other than
@@ -1651,6 +1653,15 @@ CLI for real, and a leaf client otherwise; `test_http.py` and `test_http_endpoin
 
 ## Changes
 
+### [0.9.5] - 2026-12-01
+
+**0.9.4 and older nodes refused each other's cards; 0.9.5 talks to both.** 0.9.4 changed a card's `exposure` from one
+level name to a list, which 0.9.0-0.9.3 refuse, and 0.9.4 refused the single name older nodes send, so a mesh with both
+split (lock two: "a participant entry is malformed"). A 0.9.5 card sends `exposure` as one name again, the policy the
+receiver gets, with the agent's policies beside it as `policies`, and a 0.9.5 node accepts either form. Rebuild (a hub:
+its image) to take it; skip 0.9.4 on a node that shares a mesh with older ones. A custom policy name still reaches an
+older node only if that node has a level of that name.
+
 ### [0.9.4] - 2026-11-30
 
 **A node's trust comes from named policies in its own `mesh.yml`.** Rebuild the container (a hub: its image) to take it. A `mesh.yml`
@@ -1720,36 +1731,6 @@ with plain `expose` entries behaves exactly as before. Rebuild the container onl
 - `facilitator check` lists each exposed agent's effective approval and its source; `facilitator explain <handle>` shows it.
 - **Audit.** A message an agent's own approval let through where its level would have held it is a `message-no-approval` entry
   of the audit register, and `facilitator verify` prints `no approval: agent override, <handle>` under it.
-
-### [0.9.2] - 2026-11-30
-
-Version 0.9.1 was published from nabil-becker/the-stockroom (2026-11-26: newer node bundles downloaded from that repository's releases); 0.9.2 is this repository's next version until the facilitator moves there.
-
-A spoke that was off for more than its certificate's life (24 h by default) can join again. Rebuild the container (a hub: its
-image). Nothing to change; the default lifetime is unchanged.
-
-#### Fixed
-
-- **A stranded spoke.** A spoke's certificate renews at half life over the link to the hub, and the link needs a valid
-  certificate; a spoke off for days could not renew, and `node join --token` was refused with 409 "has joined already". Now a
-  **known, non-revoked** node joins again with a fresh single-use token (the person's `node invite` is the consent): the hub issues
-  a new certificate for the same node id, updates its roster entry (new serial, `rejoined`, `rejoins`, and `rejoin_key`: "same
-  key", "a new key" or "key of the first join not recorded"), writes a signed `node-rejoined` audit entry and keeps the card. A
-  new key is allowed and recorded plainly. A revoked node is still refused (403); a used token is still refused.
-  On the spoke the same `facilitator node join --token <token>` overwrites its certificate; nothing is cleared by hand.
-
-#### Changed
-
-- `facilitator check` on a spoke with an expired certificate says what to do (`facilitator node invite` on the hub,
-  `facilitator node join --token <token>` here), and shows the level's `svid_ttl` beside the time left.
-- `limits.private.svid_ttl` up to `7d` is documented as the option for workstations that are off for days (NOTES, "A spoke that
-  was off past its certificate's life"); issuance and renewal at half life already followed it. The default stays 24 h.
-
-#### Added
-
-- The audit event `node-rejoined`.
-- `bundleVersion` defaults to `0.9.2`: the Feature installs the published node bundle `facilitator-bundle-v0.9.2`
-  (amd64 and arm64), pinned by SHA-256 in `digests.txt`.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/facilitator/CHANGELOG.md).
 

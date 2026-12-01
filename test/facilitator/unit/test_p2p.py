@@ -341,6 +341,17 @@ def test_a_public_card_is_checked_by_lock_two_and_shows_the_issuer_alone():
         # (no reach check on a card any more: the policy names are the sender's, the receiver cannot read them; the sender
         # shows a receiver only what is exposed through the receiver's policy)
         assert not identity.check_card(card, fac.mesh, {"open.test": st.bundle("open.test")}, {"pub-1"})[0]
+        # mixed versions (0.9.5): a card from 0.9.0-0.9.3 carries `exposure` as one name and is admitted; a 0.9.5 card
+        # carries it as one name with `policies` beside it; a non-string name is still malformed
+        old_style = identity.make_card(pst, "open.test", "pub-1", "ssh-ed25519 AAAA", [
+            {"handle": "p1", "key": "k1", "kind": "agent", "exposure": "public"}])
+        assert identity.check_card(old_style, fac.mesh, {"open.test": st.bundle("open.test")}, set())[0]
+        new_style = identity.make_card(pst, "open.test", "pub-1", "ssh-ed25519 AAAA", [
+            {"handle": "p1", "key": "k1", "kind": "agent", "exposure": "public", "policies": ["public", "private"]}])
+        assert identity.check_card(new_style, fac.mesh, {"open.test": st.bundle("open.test")}, set())[0]
+        broken = identity.make_card(pst, "open.test", "pub-1", "ssh-ed25519 AAAA", [
+            {"handle": "p1", "key": "k1", "kind": "agent", "exposure": 3}])
+        assert "malformed" in identity.check_card(broken, fac.mesh, {"open.test": st.bundle("open.test")}, set())[2]
         forged = {**card, "participants": card["participants"] + [{"handle": "x", "key": "k", "kind": "agent", "exposure": ["public"]}]}
         assert "signature" in identity.check_card(forged, fac.mesh, {"open.test": st.bundle("open.test")}, set())[2]
         # an agent not marked public is not in the card the issuer shows a public node; a public one is (and carries its badge)
@@ -349,6 +360,8 @@ def test_a_public_card_is_checked_by_lock_two_and_shows_the_issuer_alone():
         mine = d.my_card("public", "open.test")
         handles = {p["handle"]: p for p in mine["participants"]}
         assert set(handles) == {"jester"} and handles["jester"]["badge"] == "opaque-badge-token", handles
+        # what an older receiver requires: `exposure` one name, the receiver's policy; the agent's policies beside it
+        assert handles["jester"]["exposure"] == "public" and "public" in handles["jester"]["policies"], handles
         # the roster a public receiver gets holds no other node's card
         r = identity.roster(st)
         r["nodes"]["pub-1"] = {"domain": "open.test", "revoked": False}

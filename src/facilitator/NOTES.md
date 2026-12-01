@@ -368,8 +368,10 @@ and domains ("workstation", "intranet", "vpn"); nothing says one is above anothe
 of its lineage; with more than one policy there is no widest, so the tightest of each of hops, budget and rate applies.
 
 **What a card shows.** A node's card for a receiver lists only the agents exposed through the policy the receiver's domain has *here*;
-each entry carries the sender's own list of policy names, for information only: the receiver cannot read another node's policy names
-and does not check them. The reach rule is applied by the node that owns the agent, on the policy its own `trust` gives the sender.
+each entry carries `exposure`, the receiver's policy as one name, and `policies`, the sender's own list of policy names, both for
+information only: the receiver cannot read another node's policy names and does not check them. (`exposure` stays one name so that
+0.9.0-0.9.3 nodes, which require one of their levels there, admit the card; 0.9.4 sent a list and split mixed meshes. A 0.9.5 node
+accepts a name or a list.) The reach rule is applied by the node that owns the agent, on the policy its own `trust` gives the sender.
 A message from a sender whose policy this node does not define is refused with the policies it has.
 
 **The top-level `preset:`** (`solo`, `team`, `open`) is unchanged but does not touch policies: it still refuses a role other than
