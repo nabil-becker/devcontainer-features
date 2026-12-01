@@ -75,7 +75,7 @@ trust:
 expose:
   "*": local
   a1: private
-  pa: public
+  pa: [private, public]      # the person talks to the peers (private) and to the public node: exposed through both (membership, no order)
   j1: public
   j2: public
 YAML
