@@ -94,7 +94,7 @@ page exists.
   Claude Code's background service, which never sees the variables of the process that asked for it, so a
   resident never attached. Claude Code saves `--mcp-config` with the session's options and puts it back at a
   wake; a session started before 1.15.2 lacks it, is woken as it is (its conversation kept) and stays
-  unattached, which one line says: `agents reset <name>` starts it fresh with its identity. A
+  unattached, which one line says how to start it fresh with its identity: `agents stop <name>`, then `agents reset <name> --purge` (`--force` when the checkout has untracked files; a plain reset keeps an ended session's conversation, so the next `agents up` would wake the old one), then `agents up`. A
   `resident` agent also gets the first message "go: call the facilitator receive tool now ...", right after
   `--name` (a word after a flag that takes several values, such as `--mcp-config` or `--add-dir`, is read as
   one of them), so it
@@ -614,6 +614,16 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 ## Changes
 
+### [1.15.3] - 2026-12-01
+
+#### Fixed
+
+- **The line for a resident started before 1.15.2 now names the steps that work.** It said `agents reset <name>`
+  starts it fresh, but a plain reset keeps an ended session's conversation, so `agents up` woke the old,
+  unattached session again. To give it its facilitator identity: `agents stop <name>`, then
+  `agents reset <name> --purge` (add `--force` when the checkout has untracked files), then `agents up`.
+  The message, NOTES and the 1.15.2 entry say so. No action beyond a rebuild.
+
 ### [1.15.2] - 2026-12-01
 
 #### Fixed
@@ -635,7 +645,7 @@ the CLI) contend for `.claude.json.lock`; run one.
   read as one more value and the resident never began its loop.
 
 **Rebuild** the container to get it. A resident session started under 1.15.1 is woken as it is and stays
-unattached (one line says so); run `agents reset <name>` once to start it fresh with its identity.
+unattached (one line says so); to start it fresh with its identity see 1.15.3 (`agents reset <name>` alone does not).
 
 ### [1.15.1] - 2026-11-30
 
@@ -661,15 +671,6 @@ This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by
   unless the agent's `args` already name one.
 - Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an
   agent out with `facilitator: false` in its list entry.
-
-### [1.14.2] - 2026-11-24
-
-#### Changed
-
-- The skills hand-over code (`skills`, `skills-show`, the `--add-dir` folder and the start line) is
-  now the collection's shared helper `dcf-skills.sh`, carried inside `agent-adapter-claude` (backlog
-  `skills-shared-helper`). No change in behaviour: the same files, modes, folders and lines,
-  checked byte for byte before and after in `split`, `shared`, `off` and forget. Nothing to do.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/claude-code/CHANGELOG.md).
 
