@@ -30,3 +30,6 @@ testResults.xml
 # The workstation's own facilitator hub overlay (task facilitator:workstation-hub): a kustomize overlay for this
 # machine's Rancher Desktop, kept out of git (workstation-hub).
 .devcontainer/facilitator-workstation/
+
+# Git worktrees Claude Code creates for subagents
+/.claude/worktrees/
