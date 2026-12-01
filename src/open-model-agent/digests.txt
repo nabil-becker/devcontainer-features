@@ -1,0 +1,8 @@
+# sha256 of opencode and Ollama release archives, "<digest>  <asset name>", one per line. These are the digests
+# GitHub records for the assets (opencode publishes no checksums file; Ollama's are also in the release's sha256sum.txt); each opencode one was also
+# recomputed from a download. install.sh checks this file first, so a pinned version needs no network lookup.
+# Add a version with the one-liner in NOTES.md.
+47734e08968b30cc22a0bffb6d9feeed76ad4aa743213a12122040392d09a057  opencode-linux-x64.tar.gz@1.19.6
+5b68c1f4c5e75b4134e664cc8f36d634d64208d4fcfe5bcf3b48bab699c2dbac  opencode-linux-arm64.tar.gz@1.19.6
+8eb99f9dd91c82f4c51a2c891415bfbdf07bd43f627d82514c47dfd613d2070f  ollama-linux-amd64.tar.zst@0.40.19
+29e1dd8826628d73c49655b497c70cb3f3c40f7d0d43ca8f8a150a4e6e4dbc72  ollama-linux-arm64.tar.zst@0.40.19

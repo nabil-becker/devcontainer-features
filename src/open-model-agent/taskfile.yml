@@ -1,0 +1,49 @@
+# Tasks contributed by the open-model-agent Feature (namespace: open-model-agent).
+version: '3'
+
+tasks:
+  version:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Show the installed opencode version.'
+    cmds:
+      - opencode --version
+
+  check:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Report the config file, endpoint, default model, whether the API key variable is set (never its value) and whether the endpoint answers. Changes nothing.'
+    silent: true
+    cmds:
+      - open-model-agent-setup
+
+  run:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Start the terminal coding agent in the current directory. Extra arguments after --.'
+    interactive: true
+    cmds:
+      - opencode {{.CLI_ARGS}}
+
+  models:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'List the models opencode knows, including the one this Feature configures for the endpoint.'
+    cmds:
+      - opencode models {{.CLI_ARGS}}
+
+  serve:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Start the local Ollama server (127.0.0.1:11434) if it is not running, and, when pullOnStart is on and the model is missing, pull the configured model in the background. Idempotent; it also runs at container start. Does nothing when the Feature was installed with localRuntime false.'
+    cmds:
+      - open-model-agent-local start
+
+  pull:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Pull a model into the local store (a volume that survives rebuilds), in the foreground with progress. MODEL defaults to the model the Feature configured; for example task open-model-agent:pull MODEL=qwen3:8b. Starts the server first. Mind the disk: a model is 2 GB and up.'
+    interactive: true
+    cmds:
+      - open-model-agent-local pull {{.MODEL}}
+
+  logs:
+    dir: '{{.USER_WORKING_DIR}}'
+    desc: 'Show the end of the local server log and of the pull log (~/.local/state/open-model-agent).'
+    silent: true
+    cmds:
+      - tail -n 30 "${XDG_STATE_HOME:-$HOME/.local/state}/open-model-agent/ollama.log" "${XDG_STATE_HOME:-$HOME/.local/state}/open-model-agent/pull.log"

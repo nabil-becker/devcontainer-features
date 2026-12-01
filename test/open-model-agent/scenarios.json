@@ -1,0 +1,42 @@
+{
+  "pinned_version": {
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+      "open-model-agent": {
+        "version": "1.19.6",
+        "localRuntime": false
+      }
+    },
+    "remoteUser": "vscode"
+  },
+  "custom_endpoint": {
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+      "open-model-agent": {
+        "endpoint": "https://models.example.invalid/v1",
+        "model": "deepseek-coder-v2",
+        "apiKeyEnv": "MY_MODEL_KEY",
+        "localRuntime": false
+      }
+    },
+    "remoteUser": "vscode"
+  },
+  "no_taskfile": {
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+      "open-model-agent": {
+        "installTaskfile": false,
+        "localRuntime": false
+      }
+    }
+  },
+  "no_local_runtime": {
+    "image": "mcr.microsoft.com/devcontainers/base:debian",
+    "features": {
+      "open-model-agent": {
+        "localRuntime": false
+      }
+    },
+    "remoteUser": "vscode"
+  }
+}
