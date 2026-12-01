@@ -64,7 +64,7 @@ page exists.
   Claude Code's background service, which never sees the variables of the process that asked for it, so a
   resident never attached. Claude Code saves `--mcp-config` with the session's options and puts it back at a
   wake; a session started before 1.15.2 lacks it, is woken as it is (its conversation kept) and stays
-  unattached, which one line says: `agents reset <name>` starts it fresh with its identity. A
+  unattached, which one line says how to start it fresh with its identity: `agents stop <name>`, then `agents reset <name> --purge` (`--force` when the checkout has untracked files; a plain reset keeps an ended session's conversation, so the next `agents up` would wake the old one), then `agents up`. A
   `resident` agent also gets the first message "go: call the facilitator receive tool now ...", right after
   `--name` (a word after a flag that takes several values, such as `--mcp-config` or `--add-dir`, is read as
   one of them), so it

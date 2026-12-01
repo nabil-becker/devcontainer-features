@@ -166,7 +166,7 @@ printf 'b0000009\tsess-9-0000-0000-0000-000000000000\tsupport\t%s\tbackground\t0
 printf '{"respawnFlags":["--name","support"]}\n' > "$CLAUDE_CONFIG_DIR/jobs/b0000009/state.json"
 out="$(AGENT_FACILITATOR_HANDLE=support AGENT_FACILITATOR_TOKEN=tok-123 ad wake support "$repo" --)"
 check 'wake of an older session: still bare' "--bg --resume sess-9-0000-0000-0000-000000000000" "$(bg_call)"
-contains 'wake of an older session: says it has no facilitator identity and how to give it one' "$out" "agents reset support"
+contains 'wake of an older session: says it has no facilitator identity and how to give it one' "$out" "agents reset support --purge"
 
 # a foreground new gets the config too
 reset

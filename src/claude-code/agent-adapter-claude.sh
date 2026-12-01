@@ -1115,7 +1115,7 @@ wake_session() {
   bare_check "$short" "$@"
   [ -z "$WHY" ] || note "$NAME: $WHY; woken as it is (the same conversation), so what differs applies at the agent's next fresh start (agents reset, or the session gone)."
   case "$WHY" in *"--add-dir $ADD_DIR"*) [ -z "$ADD_DIR" ] || note "$NAME: that session does not read its own registry skills; /add-dir $ADD_DIR in it does (ADR-0074)." ;; esac
-  case "$WHY" in *"--mcp-config $FAC_MCP"*) [ -z "$FAC_MCP" ] || note "$NAME: that session has no facilitator identity of its own (started before claude-code 1.15.2), so it is not attached; agents reset $NAME starts it fresh with one." ;; esac
+  case "$WHY" in *"--mcp-config $FAC_MCP"*) [ -z "$FAC_MCP" ] || note "$NAME: that session has no facilitator identity of its own (started before claude-code 1.15.2), so it is not attached; to start it fresh with one: agents stop $NAME, agents reset $NAME --purge (add --force if the checkout has untracked files), agents up." ;; esac
   STARTED_AS="$BARE_NAME"  # the name it keeps (and the record then holds)
   clear_stale_records "$sid"
   mark_woken "$sid"

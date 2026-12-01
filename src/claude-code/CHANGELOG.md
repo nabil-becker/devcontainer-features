@@ -8,6 +8,16 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
+## [1.15.3] - 2026-12-01
+
+### Fixed
+
+- **The line for a resident started before 1.15.2 now names the steps that work.** It said `agents reset <name>`
+  starts it fresh, but a plain reset keeps an ended session's conversation, so `agents up` woke the old,
+  unattached session again. To give it its facilitator identity: `agents stop <name>`, then
+  `agents reset <name> --purge` (add `--force` when the checkout has untracked files), then `agents up`.
+  The message, NOTES and the 1.15.2 entry say so. No action beyond a rebuild.
+
 ## [1.15.2] - 2026-12-01
 
 ### Fixed
@@ -29,7 +39,7 @@ Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scr
   read as one more value and the resident never began its loop.
 
 **Rebuild** the container to get it. A resident session started under 1.15.1 is woken as it is and stays
-unattached (one line says so); run `agents reset <name>` once to start it fresh with its identity.
+unattached (one line says so); to start it fresh with its identity see 1.15.3 (`agents reset <name>` alone does not).
 
 ## [1.15.1] - 2026-11-30
 
