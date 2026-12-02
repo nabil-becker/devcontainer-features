@@ -188,8 +188,8 @@ it differs from both.
 | `task agents -- <name>` | make sure it runs (start it, or wake a stopped one with its conversation), then attach | a new session in its folder, in this terminal |
 | `task agents -- <name> --resume` | the same | resume its latest conversation (refused while that one runs) |
 | `task agents -- <name> --new` | stop the running session and start a fresh one, after a yes/no question (`--yes` skips it), then attach | the same as plain |
-| `task agents:up` | start every resident not running, attach none (the postStartCommand) | skipped |
-| `task agents:list` | name, kind, CLI, state (`running`, `stopped`, `failed`, `none`; `+N` extra running sessions; `unknown` when the CLI cannot list, `error` when listing failed, with the adapter's reason below the table and as `"error"` in `--json`), id, folder; a `NAME` column (the session name; the first column is then `HANDLE`) only when some agent's session name differs from its handle; `-- --json` for agents, always with `sessionName` | `running` with its id, else `none` (a stopped conversation is what `--resume` opens, not a state) |
+| `task agents:up` | start every resident not running, attach none (the postStartCommand); revive one whose session runs but whose turn is done (participant 1.6.0, below) | skipped |
+| `task agents:list` | name, kind, CLI, state (`running`, `stopped`, `failed`, `none`; for a resident whose session runs, `done` when its turn is over with nothing pending (it no longer receives; one line below the table names `task agents:up`) and `blocked` when it waits for input or hit an API error (participant 1.6.0); `+N` extra running sessions; `unknown` when the CLI cannot list, `error` when listing failed, with the adapter's reason below the table and as `"error"` in `--json`), id, folder; a `NAME` column (the session name; the first column is then `HANDLE`) only when some agent's session name differs from its handle; `-- --json` for agents, always with `sessionName` | `running` with its id, else `none` (a stopped conversation is what `--resume` opens, not a state) |
 | `task agents:stop -- <name>` | stop it; the conversation is kept. `-- <name> --extras` stops only the extra sessions | stop a running one, if the adapter can |
 | `task agents:logs -- <name>` | recent output | recent output, if it ran in the background |
 | `task agents:check` | read and check the list, print it | the same |
@@ -218,6 +218,17 @@ two reads `AGENTS_SETTLE_INTERVAL` seconds apart (default 3) with the same runni
 most `AGENTS_SETTLE_TIMEOUT` (default 30). Then each resident found stopped or failed is woken by
 id and the rest are started. It never fails the container start: a missing list is one line, a
 start that fails is said and the start goes on. `task agents:up -- --no-wait` skips the wait.
+
+**A resident whose loop has ended (participant 1.6.0, backlog `resident-loop`).** A resident on the
+facilitator mesh loops: receive, answer, receive again. A session whose turn ends with nothing in
+flight stays alive, but nothing prompts it again, so it no longer receives (seen on the support agent
+after three hours of empty receives). `list` asks the adapter for each session's turn
+(`AGENT_LIST_TURN=1`) and shows such a resident `done`, not `running`. `agents up` and `agents start
+<resident>` revive a done resident wired to the facilitator with the adapter's `revive` verb: the same
+session and conversation, prompted to call receive again, so its lease's carrier stays. The verdict is
+made again from a fresh list under the agent's takeover lock, so two runs never revive it twice. A
+`blocked` resident is left alone (a receive may still be in flight). An adapter without `revive` gets
+one line: `task agents:stop -- <name>`, then `task agents:up`.
 
 Exit codes of `agents`: 0 done, 1 failed, 2 bad use (unknown agent, broken or missing list,
 refused), 3 the CLI cannot do it.
@@ -459,12 +470,18 @@ agent-adapter-<cli> <verb> <name> <folder> [--extras] [-- args...]
   stop       stop the agent (--extras: only its extra sessions); keep the conversation
   logs       print recent output
 agent-adapter-<cli> list       one line per session of this CLI, newest first:
-                               name<TAB>id<TAB>state<TAB>folder (state: running | stopped | failed)
+                               name<TAB>id<TAB>state<TAB>folder (state: running | stopped | failed);
+                               optional (participant 1.6.0): with AGENT_LIST_TURN=1 a fifth column,
+                               the session's turn: busy | done (over, nothing pending) | blocked |
+                               idle | unknown; an adapter without it prints four columns
 agent-adapter-<cli> hint <name> <folder>
                                optional: how to find and resume the agent by hand, printed when
                                its list fails (exit 3 or missing: a general line instead)
 agent-adapter-<cli> <verb> <name> <folder>, optional (exit 3 or missing: skipped):
   record                       record the agent's running session as the agent's, or clear its record
+  revive                       (participant 1.6.0) a resident (AGENT_FACILITATOR_LOOP=1) whose running
+                               session's turn is done: prompt it again to call receive, the same
+                               session and conversation; print its id (nothing when nothing was done)
   skills                       (ADR-0064) copy the component registry's resolved skills, the folder
                                in COMPONENT_REGISTRY_SKILLS, into the CLI's own skills folder, marked
                                as owned by the registry; remove owned copies no longer resolved;
@@ -506,6 +523,7 @@ second copy of something that may be running:
 | `resume` | `new` |
 | `list` | the agent counts as not running; a resident is started at most once per container start (a marker under `/var/lib/devcontainer-features/agents`, keyed by the start of the container's PID 1), and the verb says that "make sure it runs" cannot be promised |
 | `stop`, `logs` | say so; exit 3 |
+| `revive` | one line: stop it, then `agents:up` |
 
 **When `list` fails** (any exit but 0 and 3: the CLI is there but its list could not be read) it is
 not "cannot list": the agent's state is `error`, and nothing is started on a guess, since the agent
@@ -645,6 +663,15 @@ the `SESSIONS` / `HOST_SESSION` settings, which claude-code 2.0 removes; the mig
 
 ## Changes
 
+### [2.7.2] - 2026-12-02
+
+#### Fixed
+
+- The participant component 1.6.0 (shared with `claude-code` `participants: true`, backlog
+  `resident-loop`): `agents list` shows a resident whose session runs but whose turn is done (it no longer
+  receives) as `done`, not `running`, and `agents up` revives it through the adapter's new `revive` verb
+  (claude-code 1.15.4). This Feature stays deprecated. After upgrading: rebuild, then `agents up`.
+
 ### [2.7.1] - 2026-11-30
 
 This change was first numbered 2.7.0; ghcr already serves a 2.7.0 published by `nabil-becker/the-stockroom`, so it is 2.7.1 (ADR 0089).
@@ -664,16 +691,6 @@ This change was first numbered 2.7.0; ghcr already serves a 2.7.0 published by `
   hand-over names its own `registry-path`, and `agents up` forgets the agents no longer in the list
   (ADR-0074); the key `registry-skills: split | shared | off` and the container default
   `COMPONENT_REGISTRY_SKILLS_MODE` choose how the CLI keeps an agent's skills. This Feature stays deprecated; nothing to do.
-
-### [2.5.0] - 2026-11-20
-
-#### Added
-
-- The participant component 1.3.0 (shared with `claude-code` `participants: true`): with the
-  `component-registry` Feature (1.6.0) installed, an agent's start reads the agent's definition from
-  the registry: its model is handed to the CLI adapter in `AGENT_MODEL`, and its skills are the
-  agent's, replacing the list entry's; the registry wins for these two fields. This Feature
-  stays deprecated; nothing to do.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/agents/CHANGELOG.md).
 

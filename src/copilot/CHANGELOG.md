@@ -6,6 +6,15 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.5.1] - 2026-12-02
+
+### Changed
+
+- The participant component 1.6.0 (backlog `resident-loop`; see its changelog): `agents list` shows a
+  resident whose session runs but whose turn is done as `done`, and `agents up` revives it through an
+  adapter that has `revive`. The copilot adapter has no background mode, so its agents are unchanged.
+  Nothing to do beyond a rebuild.
+
 ## [0.5.0] - 2026-12-02
 
 ### Fixed

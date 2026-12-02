@@ -372,6 +372,15 @@ the line "manage the environment, not the CLI" (NFR-13); `trust` answers exit 3 
 
 ## Changes
 
+### [0.5.1] - 2026-12-02
+
+#### Changed
+
+- The participant component 1.6.0 (backlog `resident-loop`; see its changelog): `agents list` shows a
+  resident whose session runs but whose turn is done as `done`, and `agents up` revives it through an
+  adapter that has `revive`. The copilot adapter has no background mode, so its agents are unchanged.
+  Nothing to do beyond a rebuild.
+
 ### [0.5.0] - 2026-12-02
 
 #### Fixed
@@ -412,15 +421,6 @@ This change was first numbered 0.4.0; ghcr already serves a 0.4.0 published by `
   `facilitator: false`, and `agents` passes the facilitator wiring to the adapter in
   `AGENT_FACILITATOR_*` and `AGENT_PROMPT_FILE`. `agent-adapter-copilot` does not use them yet, so a Copilot
   agent starts as before. Nothing to do.
-
-### [0.3.1] - 2026-11-24
-
-#### Changed
-
-- The skills hand-over code (`skills`, `skills-show`, the `--add-dir` folder and the start line) is
-  now the collection's shared helper `dcf-skills.sh`, carried inside `agent-adapter-copilot` (backlog
-  `skills-shared-helper`). No change in behaviour: the same files, modes, folders and lines,
-  checked byte for byte before and after in `split`, `shared`, `off` and forget. Nothing to do.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/copilot/CHANGELOG.md).
 

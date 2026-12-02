@@ -105,6 +105,27 @@ page exists.
   When `args` already end with a positional prompt no first message is sent.
   `prompt: <repo-relative file>` is added to the system prompt (`--append-system-prompt-file`) at a fresh
   start: the place for the agent's persona and its loop rules.
+- **A resident keeps receiving (1.15.4, backlog `resident-loop`).** Claude Code moves an MCP call that runs
+  past 120 s to the background, so a resident's turn ends while `receive` waits, and the call's completion
+  prompts it again. A turn that ends with no `receive` in flight leaves the background session `done`:
+  alive, never prompted again, no longer receiving (the support agent stopped after 55 empty receives in
+  three hours, reasoning that each one cost a turn). Three layers keep the loop going:
+  - **The loop rule, every time it matters.** A fresh resident gets `--settings
+    $CLAUDE_CONFIG_DIR/agent-adapter-claude/resident-settings.json` (owner-only), one Stop hook,
+    `agent-adapter-claude resident-stop`. When a turn would end with no `receive` in flight (read from the
+    session's transcript), it blocks the stop once and hands the model the rule: call receive now, an
+    empty or backgrounded result is normal, never end the loop or ask whether to go on. A stop that
+    follows its own block is let through, so a broken facilitator never loops. Args with their own
+    `--settings` keep those alone, and one line names the hook to add. The first message says the same.
+  - **A longer wait.** The resident's facilitator server waits `AGENT_ADAPTER_RESIDENT_WAIT` seconds per
+    `receive` (default 1800, at most 3600; the facilitator's own default is 300), so an idle resident
+    costs two turns per wait.
+  - **`revive`.** A resident that is `done` anyway (one started before 1.15.4, or an API error at the
+    wrong moment) is stopped by its id and woken with a prompt, `claude --bg --resume <session id>
+    "go: ..."`. A prompt is no flag, so Claude Code continues the same session (checked on 2.1.330). The
+    participant component's `agents up` does this (participant 1.6.0), and `agents list` shows such a
+    resident `done`, not `running`. `list` gives the session's turn as a fifth column when asked
+    (`AGENT_LIST_TURN=1`): `busy` (working, including a receive in flight), `done`, `blocked`, `idle`.
 
 Off (the default), nothing of the component is installed and the post-start hook prints nothing.
 
@@ -614,6 +635,32 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 ## Changes
 
+### [1.15.4] - 2026-12-02
+
+#### Fixed
+
+- **A resident agent no longer stops receiving after a while** (backlog `resident-loop`). Claude Code
+  moves a facilitator `receive` that waits past 120 s to the background and ends the agent's turn. When a
+  turn ended without a new `receive`, the background session went `done` and nothing prompted it again.
+  The support agent did this after three hours of empty receives, while `agents list` still said
+  `running`. Now:
+  - a fresh resident gets a Stop hook (`--settings $CLAUDE_CONFIG_DIR/agent-adapter-claude/resident-settings.json`,
+    running `agent-adapter-claude resident-stop`): a turn that would end with no `receive` in flight is
+    sent back once, with the loop rule (call receive again; never end the loop or ask whether to go on);
+  - the first message says the loop never ends and that empty results are normal;
+  - its facilitator server waits up to `AGENT_ADAPTER_RESIDENT_WAIT` seconds per `receive` (default 1800,
+    at most 3600), so an idle resident costs far fewer turns;
+  - a new adapter verb, `revive`, stops a resident whose session is `done` and wakes the same session with
+    a prompt that restarts its loop, and `list` reports each session's turn when asked
+    (`AGENT_LIST_TURN=1`). The participant component 1.6.0 carried here uses both: `agents list` shows such
+    a resident `done`, and `agents up` revives it.
+- The participant component 1.6.0 (see its changelog).
+
+After upgrading: rebuild, then `agents up` (or `task agents:up`). A resident whose session is `done` is
+revived with its conversation; a resident still running keeps its session. A resident started before this
+version has no Stop hook until it starts fresh: `agents stop <name>`, `agents reset <name> --purge` (add
+`--force` when the checkout has untracked files), then `agents up`.
+
 ### [1.15.3] - 2026-12-01
 
 #### Fixed
@@ -646,31 +693,6 @@ the CLI) contend for `.claude.json.lock`; run one.
 
 **Rebuild** the container to get it. A resident session started under 1.15.1 is woken as it is and stays
 unattached (one line says so); to start it fresh with its identity see 1.15.3 (`agents reset <name>` alone does not).
-
-### [1.15.1] - 2026-11-30
-
-This change was first numbered 1.15.0; ghcr already serves a 1.15.0 published by `nabil-becker/the-stockroom`, so it is 1.15.1 (ADR 0089).
-
-#### Added
-
-- **A participant's start wires it to the facilitator** (participant component 1.5.0, backlog
-  `agents-facilitator-wiring`). `agent-adapter-claude` takes `AGENT_FACILITATOR_HANDLE` and
-  `AGENT_FACILITATOR_TOKEN` (set by `agents` only when the facilitator is installed and the agent is
-  registered): it makes the shared MCP entry once (`claude mcp add --scope user facilitator -- facilitator
-  mcp`, no handle or token in it; an entry already there is left alone) and starts or wakes `claude` with
-  `FACILITATOR_HANDLE` and `FACILITATOR_TOKEN` in its process environment only. For a resident
-  (`AGENT_FACILITATOR_LOOP=1`) a fresh background start gets the first message "go: call the facilitator
-  receive tool now ...", so it begins the loop by itself; a wake stays bare (a woken conversation continues
-  where it was; one that was waiting in `receive` needs a message from a person to start the loop again).
-- **Start order:** `claude-code-post-start` runs `agents up --post-start --await-facilitator`: a resident
-  whose facilitator token is older than the container start (the facilitator's post-start has not run yet) is
-  held back and started by a short-lived background watcher once the token is fresh.
-- **A starting prompt in the args:** when a resident's `args` already end with a positional prompt, the adapter
-  sends no first message of its own.
-- **`prompt:`** (`AGENT_PROMPT_FILE`): the file is passed as `--append-system-prompt-file` at a fresh start,
-  unless the agent's `args` already name one.
-- Nothing to do for existing agents: without the facilitator, a token or the keys nothing changes. Opt an
-  agent out with `facilitator: false` in its list entry.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/claude-code/CHANGELOG.md).
 

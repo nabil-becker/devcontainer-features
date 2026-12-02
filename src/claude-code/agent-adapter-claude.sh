@@ -48,10 +48,15 @@
 #                the ones the agents' views disagree on go to the agent's own folder, which
 #                start-bg, new and resume pass with --add-dir; COMPONENT_REGISTRY_FORGET=1 drops
 #                the agent's folder; see "skills" below
+#     revive     (1.15.4) a resident (AGENT_FACILITATOR_LOOP=1) whose running session is done (its turn
+#                over, nothing pending: it no longer receives): claude stop <id>, then
+#                claude --bg --resume <session id> "<go>" (the same session); see "a resident's loop"
+#   agent-adapter-claude resident-stop         (1.15.4) a resident's Stop hook: the hook's JSON on stdin
 #   agent-adapter-claude session-busy <id>     exit 0 when that session is mid-turn, 1 when not, 3 unknown
 #   agent-adapter-claude session-stop <id>     claude stop that session (the list's id)
 #   agent-adapter-claude session-remove <id>   claude rm that ended session (never a running one)
-#   agent-adapter-claude list       name<TAB>session id<TAB>state<TAB>folder, newest first
+#   agent-adapter-claude list       name<TAB>session id<TAB>state<TAB>folder, newest first; with
+#                                   AGENT_LIST_TURN=1 a fifth column, the turn (1.15.4)
 #   agent-adapter-claude supports   the verbs above, one per line
 # Exit: 0 done, 1 failed, 2 bad use, 3 not supported.
 # The facilitator wiring and the prompt (1.15.1, 1.15.2; participant 1.5.0; backlog agents-facilitator-wiring,
@@ -63,7 +68,8 @@
 # starts. Not the environment: a `claude --bg` session is spawned by Claude Code's background service,
 # which never sees this process's variables (1.15.1 put them there, and its residents never attached).
 # No token is in the file, on a command line or in the output. AGENT_FACILITATOR_LOOP=1 (a resident) gives a
-# fresh start the first message "go", so it calls receive by itself; a wake stays bare. AGENT_PROMPT_FILE
+# fresh start the first message "go", so it calls receive by itself, and (1.15.4) a Stop hook and a longer
+# receive wait that keep it receiving (see "a resident's loop"); a wake stays bare. AGENT_PROMPT_FILE
 # is added as --append-system-prompt-file at a fresh start (a wake keeps what Claude Code saved).
 # AGENT_MODEL (1.13.0): start-bg, new and resume run with --model <it>, in place of any --model in the
 # args (the component registry's agent definition wins, handed over by the participant component);
@@ -152,9 +158,12 @@ pid_live() {
 
 # sessions: one line per session, newest first:
 #   name sessionId state cwd shortid kind pid startedAt activity   (tab-separated)
-# activity: busy (mid-turn: status busy, or a background state of working), idle (status idle
-# or waiting, a state of blocked or done with a live process, or not running), unknown (running,
-# and neither says).
+# activity: busy (mid-turn: status busy, or a background state of working, which a session keeps
+# while a tool call it moved to the background is in flight), done (claude-code 1.15.4: a live
+# process whose background state is done: its turn is over and nothing is pending, so nothing
+# prompts it again), blocked (a live process whose background state is blocked: waiting for input,
+# or an API error), idle (status idle or waiting, or not running), unknown (running, and neither
+# says).
 # state: running (a pid, whatever its state: a session that finished its turn (done) keeps its
 # process until it is stopped and waits for a prompt, so it is up, 1.9.2; or a background state
 # that says so, but not blocked without a pid), failed, stopped.
@@ -184,7 +193,9 @@ sessions() {
     st="$bst"; [ -n "$st" ] || st="$pst"
     case "${pst,,}:${bst,,}" in
       busy:* | *:working) act=busy ;;
-      idle:* | waiting:* | *:blocked | *:done) act=idle ;;
+      *:done) act="done" ;;
+      *:blocked) act=blocked ;;
+      idle:* | waiting:*) act=idle ;;
       *) act=unknown ;;
     esac
     if [ "${pid:-0}" -gt 0 ] && pid_live "$pid"; then st=running  # a live process: up, even when its turn is done (idle)
@@ -1312,17 +1323,116 @@ extras_note() { # extras_note <running lines>
   return 0
 }
 
+# ------------------------------------------------------------- a resident's loop ----
+# (1.15.4, backlog resident-loop) A resident answers on the facilitator mesh: it calls receive, answers,
+# and calls receive again, until it is stopped. Claude Code moves an MCP call that runs past 120 s to
+# the background ("moved to the background as task <id>"), so the model's turn ends while receive
+# waits, and the task's completion prompts it again (a <task-notification>; the empty result reaches
+# it as {"message":null} only, without the server's "call receive again"). A turn that ends with no
+# receive in flight leaves the session done: alive, but nothing prompts it again, and it no longer
+# receives. The support agent did so after 55 empty receives in three hours ("each empty return costs
+# a turn ... I'm ending the loop here"). Three things keep it going:
+#   - the first message (RESIDENT_GO) says the loop never ends and empty results are normal;
+#   - the Stop hook below (resident_settings, --settings at a fresh start) re-gives that instruction
+#     whenever a turn would end with no receive in flight, once per stop (stop_hook_active: never a
+#     loop of its own when receive cannot be called);
+#   - revive: a resident whose session is done anyway (one started before 1.15.4, an API error at the
+#     wrong moment) is stopped and woken with RESIDENT_REVIVE as its prompt, by its full id: a prompt
+#     after --resume <id> continues the same session (checked on 2.1.330); a flag would start a copy.
+# Its facilitator server waits up to AGENT_ADAPTER_RESIDENT_WAIT seconds per receive (default 1800,
+# at most 3600; the facilitator's own default is 300), so an idle resident costs two turns per wait.
+RESIDENT_GO="go: call the facilitator receive tool now and keep to your loop: call it again after every answer and after every empty or backgrounded result. The loop never ends by itself, and you never ask whether to go on: only agents stop ends it."
+RESIDENT_REVIVE="go: your receive loop had ended; call the facilitator receive tool now and keep to your loop: call it again after every answer and after every empty or backgrounded result. The loop never ends by itself, and you never ask whether to go on: only agents stop ends it."
+RESIDENT_RULE="You are a resident agent on the facilitator mesh, and your loop does not end: call the facilitator receive tool now. An empty result, or a call moved to the background, is normal and costs little: wait for its notification. Answer each message with reply, then call receive again. Never end the loop and never ask whether to go on; only agents stop ends it."
+
+# resident_wait: the receive wait of a resident's facilitator server (AGENT_ADAPTER_RESIDENT_WAIT)
+resident_wait() {
+  local w="${AGENT_ADAPTER_RESIDENT_WAIT:-1800}"
+  case "$w" in '' | *[!0-9]*) w=1800 ;; esac
+  w="${w#"${w%%[!0]*}"}"  # no leading zeros (an octal number to the shell)
+  [ -n "$w" ] && [ "${#w}" -le 4 ] && [ "$w" -ge 1 ] && [ "$w" -le 3600 ] || w=1800
+  printf '%s' "$w"
+}
+
+# receive_pending <transcript>: 0 when a facilitator receive the session moved to the background is
+# still in flight: named in a tool result ("facilitator/receive" ... "moved to the background as task
+# <id>"), with no <task-notification> of that id after it, and no prompt of a person's (a user line
+# whose content is text, not a notification) after it either (a task does not outlive its process, and
+# a woken session is prompted anew). Only the transcript's user lines count ("type":"user"; the
+# api-request lines repeat their text).
+receive_pending() {
+  [ -r "$1" ] || return 1
+  grep -F '"type":"user"' "$1" 2>/dev/null | awk '
+    index($0, "\"content\":\"<task-notification>") {
+      s = $0
+      while (match(s, /<task-id>[A-Za-z0-9_.-]+<\/task-id>/)) {
+        delete pend[substr(s, RSTART + 9, RLENGTH - 19)]; s = substr(s, RSTART + RLENGTH)
+      }
+      next
+    }
+    /"role":"user","content":"/ { for (k in pend) delete pend[k]; next }
+    index($0, "facilitator/receive") {
+      s = $0
+      while (match(s, /moved to the background as task [A-Za-z0-9_.-]+/)) {
+        pend[substr(s, RSTART + 32, RLENGTH - 32)] = 1; s = substr(s, RSTART + RLENGTH)
+      }
+    }
+    END { for (k in pend) exit 0; exit 1 }'
+}
+
+# resident_stop_hook: the Stop hook (Claude Code's hook JSON on stdin). It lets the turn end when a
+# receive is in flight, when this stop already follows the hook's own block (stop_hook_active), or
+# when the transcript cannot be read; otherwise it blocks the stop once with RESIDENT_RULE, which
+# Claude Code hands the model, so it calls receive again. Always exit 0 (a broken hook never blocks).
+resident_stop_hook() {
+  local in tp
+  in="$(cat 2>/dev/null | tr -d '\n\r')" || in=''
+  case "$in" in *'"stop_hook_active":true'* | *'"stop_hook_active": true'*) return 0 ;; esac
+  tp="$(printf '%s' "$in" | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"\\]*\)".*/\1/p')"
+  [ -n "$tp" ] && [ -r "$tp" ] || return 0
+  receive_pending "$tp" && return 0
+  printf '{"decision":"block","reason":"%s"}\n' "$RESIDENT_RULE"
+}
+
+# resident_settings: write the resident's settings file, <state>/resident-settings.json (one Stop hook:
+# this adapter's resident-stop verb by its absolute path), written again only when it changes; RES_SET
+# is its path. Returns 1 (with a note) when it cannot be made.
+resident_settings() {
+  local self d f tmp body
+  self="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/$(basename "$0")"
+  if ! [[ "$self" =~ ^[A-Za-z0-9._/@+-]+$ ]] || [ ! -x "$self" ]; then
+    note "$NAME: the adapter's path ($self) does not suit a hook command; it starts without the resident's Stop hook."
+    return 1
+  fi
+  d="$(state_dir)" f="$(state_dir)/resident-settings.json"
+  body="$(printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"%s resident-stop","timeout":30}]}]}}' "$self")"
+  if [ "$(cat "$f" 2>/dev/null)" != "$body" ]; then
+    tmp="$( (umask 077 && mkdir -p "$d" && mktemp "$d/.settings.XXXXXX") 2>/dev/null)" || { note "$NAME: could not write $f; it starts without the resident's Stop hook."; return 1; }
+    if ! { printf '%s\n' "$body" > "$tmp" && mv -f "$tmp" "$f"; }; then
+      rm -f "$tmp"; note "$NAME: could not write $f; it starts without the resident's Stop hook."; return 1
+    fi
+  fi
+  chmod 600 "$f" 2>/dev/null || true
+  RES_SET="$f"
+}
+
 verb="${1:-}"
 [ $# -gt 0 ] && shift
 case "$verb" in
-  supports) printf '%s\n' start-bg wake attach resume new list stop logs hint record session-busy session-stop session-remove skills skills-show supports; exit 0 ;;
+  supports) printf '%s\n' start-bg wake attach resume new list stop logs hint record session-busy session-stop session-remove revive skills skills-show supports; exit 0 ;;
   list)
-    # newest first, an agent's recorded session before the others (it is the one the agent is)
+    # newest first, an agent's recorded session before the others (it is the one the agent is);
+    # (1.15.4) with AGENT_LIST_TURN=1 a fifth column, the session's turn: busy, done, blocked, idle or
+    # unknown (see sessions); without it the four columns of the contract, as before
     ALL="$(sessions)" || exit 1
     ALL="$(printf '%s\n' "$ALL" | apply_records)"
-    printf '%s\n' "$ALL" | awk -F'\t' 'NF && $10 == "R" { print $1 "\t" $2 "\t" $3 "\t" $4 }'
-    printf '%s\n' "$ALL" | awk -F'\t' 'NF && $10 != "R" { print $1 "\t" $2 "\t" $3 "\t" $4 }'
+    t=''; [ "${AGENT_LIST_TURN:-}" != 1 ] || t=1
+    printf '%s\n' "$ALL" | awk -F'\t' -v t="$t" 'NF && $10 == "R" { print $1 "\t" $2 "\t" $3 "\t" $4 (t ? "\t" $9 : "") }'
+    printf '%s\n' "$ALL" | awk -F'\t' -v t="$t" 'NF && $10 != "R" { print $1 "\t" $2 "\t" $3 "\t" $4 (t ? "\t" $9 : "") }'
     exit 0 ;;
+  resident-stop)
+    # (1.15.4) the Stop hook of a resident's session (resident_settings): reads the hook's JSON on stdin
+    resident_stop_hook; exit 0 ;;
   session-busy)
     # exit 0: that session is mid-turn now; 1: it is not (idle, waiting for input, or ended);
     # 3: Claude Code does not say (the caller treats it as not busy, with a note)
@@ -1332,7 +1442,7 @@ case "$verb" in
     [ -n "$s" ] || die 1 "no session $1 in 'claude agents --json --all'."
     case "$(col "$s" 9)" in
       busy) echo "$1: mid-turn"; exit 0 ;;
-      idle) echo "$1: not mid-turn"; exit 1 ;;
+      idle | done | blocked) echo "$1: not mid-turn"; exit 1 ;;
       *) echo "$1: Claude Code does not say whether it is mid-turn"; exit 3 ;;
     esac ;;
   session-stop | session-remove)
@@ -1356,7 +1466,7 @@ case "$verb" in
       echo "$want: removed from the session list"
     fi
     exit 0 ;;
-  start-bg | wake | attach | resume | new | stop | logs | hint | record | skills | skills-show) ;;
+  start-bg | wake | attach | resume | new | stop | logs | hint | record | revive | skills | skills-show) ;;
   '') die 2 "usage: agent-adapter-claude <verb> <name> <folder> [-- claude args]" ;;
   *) die 3 "'$verb' is not supported" ;;
 esac
@@ -1465,8 +1575,12 @@ fac_mcp_config() {
     return 1
   fi
   d="$(state_dir)/facilitator-mcp" f="$(state_dir)/facilitator-mcp/$h.json"
+  # (1.15.4) a resident's server waits longer per receive (resident_wait): Claude Code moves the call to
+  # the background after 120 s, and each wait that ends empty costs the agent two turns
+  local wv=''
+  [ -z "$FAC_LOOP" ] || wv="FACILITATOR_RECEIVE_WAIT_SECONDS=$(resident_wait); export FACILITATOR_RECEIVE_WAIT_SECONDS; "
   # shellcheck disable=SC2016  # $(cat ...) is for the server's sh, at its start, not for this script
-  body="$(printf '{"mcpServers":{"facilitator":{"type":"stdio","command":"sh","args":["-c","FACILITATOR_TOKEN=\\"$(cat %s)\\" || exit 1; FACILITATOR_HANDLE=%s; export FACILITATOR_HANDLE FACILITATOR_TOKEN; exec %s mcp"]}}}' "$tf" "$h" "$bin")"
+  body="$(printf '{"mcpServers":{"facilitator":{"type":"stdio","command":"sh","args":["-c","FACILITATOR_TOKEN=\\"$(cat %s)\\" || exit 1; FACILITATOR_HANDLE=%s; %sexport FACILITATOR_HANDLE FACILITATOR_TOKEN; exec %s mcp"]}}}' "$tf" "$h" "$wv" "$bin")"
   if [ "$(cat "$f" 2>/dev/null)" != "$body" ]; then
     tmp="$( (umask 077 && mkdir -p "$d" && mktemp "$d/.mcp.XXXXXX") 2>/dev/null)" || { note "$NAME: could not write $f; it starts without the facilitator."; return 1; }
     if ! { printf '%s\n' "$body" > "$tmp" && mv -f "$tmp" "$f"; }; then
@@ -1515,7 +1629,7 @@ has_prompt() {
 # which Claude Code saves with the session's options and puts back on a wake.
 FAC_MCP=''
 if [ -n "$FAC_HANDLE" ] && [ -n "$FAC_TOKEN" ]; then
-  case "$verb" in start-bg | wake) [ -z "$FAC_LOOP" ] || has_prompt "$@" || FIRST_MSG=("go: call the facilitator receive tool now and keep to your loop.") ;; esac
+  case "$verb" in start-bg | wake) [ -z "$FAC_LOOP" ] || has_prompt "$@" || FIRST_MSG=("$RESIDENT_GO") ;; esac
   case "$verb" in start-bg | wake | attach | resume | new)
     if fac_mcp_config "$FAC_HANDLE"; then
       has_mc=''; for a in "$@"; do case "$a" in --mcp-config | --mcp-config=*) has_mc=1 ;; esac; done
@@ -1524,6 +1638,19 @@ if [ -n "$FAC_HANDLE" ] && [ -n "$FAC_TOKEN" ]; then
       fi
       before_dd "--mcp-config" "$FAC_MCP" "$@"
       set -- "${BDD_ARGS[@]}"
+      # (1.15.4) a resident's Stop hook (resident_settings), with the session's other saved options, so a
+      # wake compares it too; an agent whose args have their own --settings keeps those alone
+      if [ -n "$FAC_LOOP" ]; then
+        case "$verb" in start-bg | wake | attach)
+          has_set=''; for a in "$@"; do case "$a" in --settings | --settings=*) has_set=1 ;; esac; done
+          if [ -n "$has_set" ]; then
+            note "$NAME: its args have their own --settings, so the resident's Stop hook is not added (it keeps the loop going): add a Stop hook running '$(basename "$0") resident-stop' to them."
+          elif resident_settings; then
+            before_dd "--settings" "$RES_SET" "$@"
+            set -- "${BDD_ARGS[@]}"
+          fi ;;
+        esac
+      fi
     fi ;;
   esac
 fi
@@ -1666,6 +1793,47 @@ case "$verb" in
       cd "$FOLDER" && exec claude --name "$SNAME" --session-id "$sid" "$@"
     fi
     cd "$FOLDER" && exec claude --name "$SNAME" "$@" ;;
+  revive)
+    # (1.15.4) a resident whose session runs but is done (its turn over, nothing pending: it no longer
+    # receives) is stopped by its id and woken with RESIDENT_REVIVE as its prompt: the same session
+    # and conversation, its saved options (a prompt after --resume <id> is no flag, so no copy). Not
+    # one that is busy or blocked (a receive in flight keeps it busy), held by a terminal, or revived
+    # less than AGENT_ADAPTER_RECENT seconds ago. Prints the session id when it revived it.
+    [ -n "$FAC_LOOP" ] || die 2 "$NAME: revive is for a resident wired to the facilitator (AGENT_FACILITATOR_LOOP=1)."
+    run="$(mine running | head -n 1)"
+    [ -n "$run" ] || die 1 "$NAME: no running session in $FOLDER to revive; agents up starts or wakes it."
+    sid="$(col "$run" 2)" short="$(col "$run" 5)" act="$(col "$run" 9)"
+    [ "$(col "$run" 6)" != interactive ] || die 1 "$NAME: its session $sid is held by a terminal (pid $(col "$run" 7)); not revived."
+    if [ "$act" != "done" ]; then echo "$NAME: its session $sid is not done ($act); nothing to revive." >&2; exit 0; fi
+    woken_recently "$sid" && die 1 "$NAME: its session $sid was woken or revived a moment ago; not again (a second wake starts a copy). See 'claude agents'."
+    claude stop "$short" </dev/null >/dev/null 2>&1 || die 1 "$NAME: 'claude stop $short' failed; not revived."
+    k="${AGENT_ADAPTER_WAIT:-10}"; case "$k" in '' | *[!0-9]*) k=10 ;; esac
+    while :; do
+      st="$(sessions 2>/dev/null | awk -F'\t' -v s="$sid" '$2 == s { print $3; exit }')"
+      [ "$st" = running ] || break
+      [ "$k" -le 0 ] && die 1 "$NAME: its session $sid still runs after 'claude stop $short'; not revived (waking it now would start a copy)."
+      sleep 1; k=$((k - 1))
+    done
+    clear_stale_records "$sid"
+    mark_woken "$sid"
+    out="$(cd "$FOLDER" && claude --bg --resume "$sid" "$RESIDENT_REVIVE" </dev/null 2>&1)" || { [ -z "$out" ] || printf '%s\n' "$out" >&2; die 1 "$NAME: its session $sid was stopped, and 'claude --bg --resume' failed: agents up wakes it."; }
+    [ -z "$out" ] || printf '%s\n' "$out" >&2
+    if dup="$(started_copy "$out")"; then
+      stop_copy "$dup"
+      die 1 "error: $NAME: Claude Code took session $sid for one that runs and started a copy as $dup, which was stopped; not revived. agents up wakes it."
+    fi
+    k="${AGENT_ADAPTER_WAIT:-10}"; case "$k" in '' | *[!0-9]*) k=10 ;; esac
+    while :; do
+      line="$(sessions 2>/dev/null | awk -F'\t' -v s="$sid" '$2 == s && $3 == "running"' | head -n 1)"
+      [ -z "$line" ] || break
+      [ "$k" -le 0 ] && break
+      sleep 1; k=$((k - 1))
+    done
+    [ -z "$line" ] || short="$(col "$line" 5)"
+    rec_put "$NAME" "$FOLDER" "$short" "$sid"
+    trace revived "$sid" "$sid"
+    [ -n "$line" ] || note "$NAME: revived, but its session $sid is not listed running yet."
+    printf '%s\n' "$sid" ;;
   stop)
     # running sessions, which include a finished one whose process is still alive (1.9.2)
     run="$(mine running)"
