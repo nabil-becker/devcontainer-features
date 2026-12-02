@@ -12,8 +12,10 @@
 # A missing copilot (a tool that ignores dependsOn) is a loud warning rather than a failure;
 # copilot-setup reports the absence again at post-create.
 #
-# Never writes into COPILOT_HOME: the volume is not mounted at image build; copilot-setup makes it
-# usable at post-create.
+# Writes nothing into COPILOT_HOME: the volume is not mounted at image build. It only creates the
+# empty folder for the remote user (mode 700), so a new named volume copies that owner and mode up,
+# and installs copilot-home, which copilot-setup (post-create) and a login-shell snippet use to make
+# the folder usable at run time, also under Envbuilder, which ignores Feature mounts and hooks.
 set -euo pipefail
 
 PARTICIPANTS="${PARTICIPANTS:-false}"
@@ -61,6 +63,40 @@ else
   echo "copilot: WARNING - copilot not found; this Feature's dependsOn on ghcr.io/devcontainers/features/copilot-cli:1 should have installed it (check the build log for that Feature). The adapter, copilot-setup, dcf-persist and the Taskfile are installed anyway." >&2
 fi
 
+# ------------------------------------------------------- the state folder ----
+# The remote user as the build tool names it (_REMOTE_USER, else _CONTAINER_USER), when that account
+# exists at this point; nothing is assumed otherwise (copilot-home resolves it again at run time).
+remote_user=""
+for u in "${_REMOTE_USER:-}" "${_CONTAINER_USER:-}"; do
+  if [ -n "$u" ] && getent passwd "$u" >/dev/null 2>&1; then remote_user="$u"; break; fi
+done
+state_dir=/var/lib/devcontainer-features/copilot
+if [ -n "$remote_user" ] && [ ! -L "$state_dir" ]; then
+  # Empty and owned by the user: a new named volume mounted here starts with this owner and mode,
+  # and under Envbuilder (no mount) a first copilot run can write here before any hook has run.
+  mkdir -p "$state_dir"
+  chown "$(id -u "$remote_user"):$(id -g "$remote_user")" "$state_dir"
+  chmod 0700 "$state_dir"
+  echo "copilot: $state_dir made for $remote_user (mode 700)"
+else
+  echo "copilot: no remote user known at build; copilot-home makes the state folder at the first start or login shell"
+fi
+
+# Login shells: COPILOT_HOME resolved by copilot-home (the Feature path, or ~/.copilot where that
+# cannot be used), so the first terminal works even where no Feature hook ran (Envbuilder).
+cat >/etc/profile.d/copilot-home.sh <<'P'
+# Installed by the copilot Feature: make Copilot's state folder usable for this user (see copilot-home).
+if command -v copilot-home >/dev/null 2>&1; then
+  case "$-" in
+    *i*) _copilot_home="$(copilot-home --path --quiet --self)" ;;
+    *) _copilot_home="$(copilot-home --path --quiet --self 2>/dev/null)" ;;
+  esac
+  if [ -n "$_copilot_home" ]; then export COPILOT_HOME="$_copilot_home"; fi
+  unset _copilot_home
+fi
+P
+chmod 0644 /etc/profile.d/copilot-home.sh
+
 # ------------------------------------------------------- ecosystem pieces ----
 # dcf-persist makes the state directory usable (verbatim copy of src/common/dcf-persist.sh);
 # copilot-setup is this Feature's postCreateCommand (see devcontainer-feature.json) and reads the
@@ -72,9 +108,11 @@ mkdir -p "$share"
   echo "# Written by the copilot Feature's install.sh from its options; sourced by copilot-setup."
   printf 'ATTACH=%q\n' "$ATTACH"
   printf 'PARTICIPANTS=%q\n' "$PARTICIPANTS"
+  printf 'REMOTE_USER=%q\n' "$remote_user"
 } > "$share/options.env"
 chmod 0644 "$share/options.env"
 install -m 0755 "$feature_dir/copilot-setup.sh" /usr/local/bin/copilot-setup
+install -m 0755 "$feature_dir/copilot-home.sh" /usr/local/bin/copilot-home
 install -m 0755 "$feature_dir/agent-adapter-copilot.sh" /usr/local/bin/agent-adapter-copilot
 install -m 0755 "$feature_dir/dcf-persist.sh" /usr/local/bin/dcf-persist
 
