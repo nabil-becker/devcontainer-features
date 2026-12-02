@@ -1,5 +1,6 @@
 #!/bin/bash
-# Scenario home_as_user: the copilot Feature with default options, the remote user vscode (uid 1000).
+# Scenario home_as_user: the copilot Feature with default options, the remote user vscode (uid 1000 in
+# the image, remapped to the host uid by the devcontainer CLI).
 # Copilot's state folder must exist, belong to that user, be mode 700 and work for a first copilot
 # run, which otherwise fails with "Failed to initialize session: ... Permission denied (os error 13)".
 # That error needs no login to show: a usable folder gets past it to "No authentication information
@@ -18,7 +19,9 @@ first_run() { # [env...]: what a first copilot run says, with no token; never it
 }
 export -f first_run
 
-check "the tests run as the non-root user, uid 1000" bash -c '[ "$(id -u)" = 1000 ] && [ "$(id -un)" = vscode ]'
+# vscode is uid 1000 in the image; the devcontainer CLI remaps it to the host's uid (1001 on GitHub's
+# runners), so the check is "not root", not a fixed number.
+check "the tests run as the non-root remote user" bash -c '[ "$(id -u)" != 0 ] && [ "$(id -un)" = vscode ]'
 check "COPILOT_HOME is the Feature path" bash -c "[ \"\$COPILOT_HOME\" = $F ]"
 check "the state folder exists, is vscode's and mode 700" bash -c "[ \"\$(stat -c '%U %a' $F)\" = 'vscode 700' ]"
 check "the state folder is writable by vscode" bash -c "t=$F/.probe.\$\$ && touch \"\$t\" && rm -f \"\$t\""
