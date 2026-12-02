@@ -26,7 +26,7 @@ tasks:
 
   setup:
     dir: '{{.USER_WORKING_DIR}}'
-    desc: 'Re-run the post-create setup: create COPILOT_HOME (by default the Feature''s named volume), hand it to the current user and keep it private to them, and register the facilitator entry when attach is facilitator. Idempotent.'
+    desc: 'Re-run the post-create setup: make Copilot''s state folder (the Feature''s named volume when it is mounted, else ~/.copilot with COPILOT_HOME''s path linked to it) exist, belong to the remote user and be mode 700, and register the facilitator entry when attach is facilitator. Run as root, it works for the remote user and leaves nothing root-owned. Idempotent.'
     cmds:
       - copilot-setup
 

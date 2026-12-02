@@ -6,6 +6,36 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.5.0] - 2026-12-02
+
+### Fixed
+
+- A first `copilot` run no longer fails with "Failed to initialize session: ... failed to register
+  ownership for session ...: Permission denied (os error 13)" where the image was built without the
+  Feature's volume (Envbuilder ignores Feature mounts and runs no Feature hook), so `COPILOT_HOME`
+  named a folder that did not exist or was root's. Nothing to do in a consuming repo: drop any
+  hand-written `mkdir ~/.copilot` step once you are on 0.5.0.
+
+### Added
+
+- `copilot-home`, used by `copilot-setup` (post-create, `task copilot:setup`) and by the new
+  login-shell snippet `/etc/profile.d/copilot-home.sh`: the state folder exists, belongs to the
+  remote user and is mode 700. The Feature's volume when it is mounted (with `~/.copilot` linked to
+  it; a real `~/.copilot` is copied in without overwriting and kept as
+  `~/.copilot.before-copilot-feature`); else `~/.copilot`, with `/var/lib/devcontainer-features/copilot`
+  turned into a link to it when root or passwordless sudo is there, so `COPILOT_HOME` holds for every
+  process. Without root, login shells export `COPILOT_HOME=~/.copilot` and `copilot-setup` says in one
+  line how to make it hold everywhere (`remoteEnv`, or mount a volume). A folder that stays unusable
+  is said in one line with the command that fixes it.
+- `install.sh` creates the state folder empty, owned by the build's remote user and mode 700, so a
+  new named volume starts with that owner and mode.
+
+### Changed
+
+- `copilot-setup` run as root (a builder that runs hooks as root) works for the remote user recorded
+  at build, leaves nothing root-owned, and runs the rest (the version, `attach`) as that user. The state
+  folder is now mode 700 (was: `go-w` on the top level).
+
 ## [0.4.1] - 2026-11-30
 
 This change was first numbered 0.4.0; ghcr already serves a 0.4.0 published by `nabil-becker/the-stockroom`, so it is 0.4.1 (ADR 0089).

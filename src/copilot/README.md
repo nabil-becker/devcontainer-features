@@ -1,7 +1,7 @@
 
 # GitHub Copilot CLI (copilot) (copilot)
 
-GitHub Copilot CLI (https://docs.github.com/copilot/concepts/agents/about-copilot-cli) as a member of this collection's ecosystem, and the second vendor for the participant component's contracts: brings the CLI in through dependsOn on the official ghcr.io/devcontainers/features/copilot-cli (which installs it, pinned to Copilot CLI 1.0.114; this Feature installs no binary of its own) and adds agent-adapter-copilot (new, resume, run-once for the facilitator's pump, mcp-attach, and from 0.3.0 skills and skills-show: the component registry's rendered skills into $COPILOT_HOME/skills and, for what one agent alone resolves, a folder its sessions read through --add-dir; exit 3 for the verbs Copilot has no local route for), the participants option (the participant component, one shared copy with claude-code), the attach option (attach: facilitator registers the facilitator's MCP entry through `copilot mcp add`, with no token in it), COPILOT_HOME as a named volume so a copilot login survives rebuilds, and a post-create hook (copilot-setup) that makes it usable and private. Never logs in and never stores a token. Plus the Feature Taskfile.
+GitHub Copilot CLI (https://docs.github.com/copilot/concepts/agents/about-copilot-cli) as a member of this collection's ecosystem, and the second vendor for the participant component's contracts: brings the CLI in through dependsOn on the official ghcr.io/devcontainers/features/copilot-cli (which installs it, pinned to Copilot CLI 1.0.114; this Feature installs no binary of its own) and adds agent-adapter-copilot (new, resume, run-once for the facilitator's pump, mcp-attach, and from 0.3.0 skills and skills-show: the component registry's rendered skills into $COPILOT_HOME/skills and, for what one agent alone resolves, a folder its sessions read through --add-dir; exit 3 for the verbs Copilot has no local route for), the participants option (the participant component, one shared copy with claude-code), the attach option (attach: facilitator registers the facilitator's MCP entry through `copilot mcp add`, with no token in it), COPILOT_HOME as a named volume so a copilot login survives rebuilds, and copilot-home, run by a post-create hook (copilot-setup) and by a login-shell snippet, which makes Copilot's state folder exist, belong to the remote user and be mode 700: the volume when it is mounted, else ~/.copilot with COPILOT_HOME's path linked to it (Envbuilder ignores Feature mounts and hooks), so a first copilot run never fails with 'failed to register ownership for session ... Permission denied'. Never logs in and never stores a token. Plus the Feature Taskfile.
 
 ## Example Usage
 
@@ -34,7 +34,7 @@ GitHub Copilot CLI (https://docs.github.com/copilot/concepts/agents/about-copilo
 
 | Data | Where it lives | Storage tier |
 | --- | --- | --- |
-| Login (when made with `copilot login`), settings, session history, the facilitator MCP entry | named volume at `COPILOT_HOME` (`/var/lib/devcontainer-features/copilot`); a repo may bind-mount a host folder there | 4 working set |
+| Login (when made with `copilot login`), settings, session history, the facilitator MCP entry | named volume at `COPILOT_HOME` (`/var/lib/devcontainer-features/copilot`); a repo may bind-mount a host folder there. Where no mount is applied (Envbuilder), `~/.copilot`, with the Feature path linked to it (0.5.0) | 4 working set |
 | Registry skills (0.3.0, with the component-registry Feature 2.1.0): shared ones in `$COPILOT_HOME/skills`, each agent's own in `$COPILOT_HOME/registry-agents/<agent>.<sum>/`, each copy marked `.component-registry` | the same volume, owner-only | 4 working set |
 | Agent list (with `participants: true`) | `.devcontainer/participants.yml` in the repository | 1 git |
 | Leases and start markers (with `participants: true`) | `/var/lib/devcontainer-features/agents`, not a volume; a lease must not survive a rebuild | 4 working set |
@@ -57,8 +57,9 @@ nothing. What it adds:
 - **`participants`**, the participant component, exactly as `claude-code` installs it, into one shared
   place.
 - **`attach`**, the facilitator's MCP entry, registered through Copilot's own command.
-- **`COPILOT_HOME` as a named volume**, so a login survives a rebuild, made usable and private by a
-  post-create hook (`copilot-setup`).
+- **`COPILOT_HOME` as a named volume**, so a login survives a rebuild, made usable and private by
+  `copilot-home` (0.5.0), which the post-create hook (`copilot-setup`) and a login-shell snippet run;
+  where the volume is not mounted (Envbuilder) the state goes to `~/.copilot` (below).
 - The Feature Taskfile (`copilot:version`, `login`, `config`, `setup`, `attach`).
 
 ## The CLI comes from the official Feature (`dependsOn`)
@@ -277,10 +278,37 @@ harness's choice, not this Feature's; for the facilitator's pump the Operator's 
 from OpenBao into the environment of `facilitator serve`.
 
 `COPILOT_HOME` must not be writable by group or other: Copilot refuses to write to one that is ("The
-storage directory is writable by group or other users"; found while building this Feature). Docker
-volumes arrive owned by root and mode 755, so `copilot-setup` hands the folder to the remote user with
-`dcf-persist` and runs `chmod go-w` on its top level. A bind mount a repo puts on the same target is
-treated the same.
+storage directory is writable by group or other users"; found while building this Feature). And it must
+exist and be the user's: otherwise the first session fails with "Failed to initialize session: ...
+failed to register ownership for session ...: Permission denied (os error 13)" (seen in a Coder
+workspace built by Envbuilder; it shows with no login, which the `home_as_user` scenario uses).
+
+## The state folder (`copilot-home`, 0.5.0)
+
+`copilot-home` makes the folder exist, belong to the remote user and be mode 700. It runs from
+`copilot-setup` (post-create and `task copilot:setup`) and from `/etc/profile.d/copilot-home.sh` in
+every login shell, so a builder that runs no Feature hook still gets a working first terminal. It is
+idempotent, never fatal, and prints no token. Where the state goes, in order:
+
+| Case | `COPILOT_HOME` | What `copilot-home` does |
+| --- | --- | --- |
+| A repo sets `COPILOT_HOME` to another path | that path | creates it, the user's, mode 700 |
+| The Feature path is mounted (the devcontainer CLI: the named volume, or a repo's bind mount) | `/var/lib/devcontainer-features/copilot` | hands it to the user (`chown -R` with root or sudo), mode 700; links `~/.copilot` to it (a real `~/.copilot` is copied in without overwriting and kept as `~/.copilot.before-copilot-feature`) |
+| Not mounted (Envbuilder ignores Feature mounts), root or passwordless sudo available | `/var/lib/devcontainer-features/copilot`, now a link to `~/.copilot` | makes `~/.copilot` (mode 700), copies in what the image folder held, replaces the image folder with the link, so every process that reads `containerEnv` agrees |
+| Not mounted, no root | `~/.copilot` in login shells | makes `~/.copilot`; `copilot-setup` says in one line to set `"COPILOT_HOME": "<home>/.copilot"` in the repo's `remoteEnv` (or mount a volume) so processes that are not login shells agree |
+| Mounted but owned by someone else, and no root to fix it | `~/.copilot` in login shells | one line on stderr with the `sudo chown` that fixes it |
+
+The user is the caller; run as root, it is the remote user `install.sh` recorded from `_REMOTE_USER`
+(else `_CONTAINER_USER`) in `/usr/local/share/copilot-feature/options.env`, else the account with uid
+1000. A root-run `copilot-setup` prepares the folder for that user and then runs the rest as them
+(`runuser`, else `su`), so nothing is left root-owned. `install.sh` also creates the folder empty, the
+user's and mode 700, when the user exists at build: a new named volume starts with that owner and mode.
+
+Under Envbuilder the state lives in `~/.copilot`, so it survives a restart only where the home folder
+is persistent (a Coder workspace's home volume). To keep it on the Feature path instead, the consuming
+template mounts a volume at `/var/lib/devcontainer-features/copilot` (ADR 0095 has the same advice for
+open-model-agent). The login-shell snippet covers `bash -l` and shells that read `/etc/profile`; a zsh
+that does not is covered by the link where root was available, else by `remoteEnv`.
 
 ## What works without a login, and what needs one
 
@@ -344,6 +372,36 @@ the line "manage the environment, not the CLI" (NFR-13); `trust` answers exit 3 
 
 ## Changes
 
+### [0.5.0] - 2026-12-02
+
+#### Fixed
+
+- A first `copilot` run no longer fails with "Failed to initialize session: ... failed to register
+  ownership for session ...: Permission denied (os error 13)" where the image was built without the
+  Feature's volume (Envbuilder ignores Feature mounts and runs no Feature hook), so `COPILOT_HOME`
+  named a folder that did not exist or was root's. Nothing to do in a consuming repo: drop any
+  hand-written `mkdir ~/.copilot` step once you are on 0.5.0.
+
+#### Added
+
+- `copilot-home`, used by `copilot-setup` (post-create, `task copilot:setup`) and by the new
+  login-shell snippet `/etc/profile.d/copilot-home.sh`: the state folder exists, belongs to the
+  remote user and is mode 700. The Feature's volume when it is mounted (with `~/.copilot` linked to
+  it; a real `~/.copilot` is copied in without overwriting and kept as
+  `~/.copilot.before-copilot-feature`); else `~/.copilot`, with `/var/lib/devcontainer-features/copilot`
+  turned into a link to it when root or passwordless sudo is there, so `COPILOT_HOME` holds for every
+  process. Without root, login shells export `COPILOT_HOME=~/.copilot` and `copilot-setup` says in one
+  line how to make it hold everywhere (`remoteEnv`, or mount a volume). A folder that stays unusable
+  is said in one line with the command that fixes it.
+- `install.sh` creates the state folder empty, owned by the build's remote user and mode 700, so a
+  new named volume starts with that owner and mode.
+
+#### Changed
+
+- `copilot-setup` run as root (a builder that runs hooks as root) works for the remote user recorded
+  at build, leaves nothing root-owned, and runs the rest (the version, `attach`) as that user. The state
+  folder is now mode 700 (was: `go-w` on the top level).
+
 ### [0.4.1] - 2026-11-30
 
 This change was first numbered 0.4.0; ghcr already serves a 0.4.0 published by `nabil-becker/the-stockroom`, so it is 0.4.1 (ADR 0089).
@@ -363,23 +421,6 @@ This change was first numbered 0.4.0; ghcr already serves a 0.4.0 published by `
   now the collection's shared helper `dcf-skills.sh`, carried inside `agent-adapter-copilot` (backlog
   `skills-shared-helper`). No change in behaviour: the same files, modes, folders and lines,
   checked byte for byte before and after in `split`, `shared`, `off` and forget. Nothing to do.
-
-### [0.3.0] - 2026-11-24
-
-#### Added
-
-- **Registry skills** (ADR-0077 slice 2.1, backlog `templating-slice-2`): `agent-adapter-copilot`
-  gains the `skills` verb (and the read-only `skills-show`). With the component-registry Feature 2.1.0
-  and a layer list, each Copilot agent gets its registry skills, rendered from the `copilot` templates:
-  the ones every agent shares in `$COPILOT_HOME/skills` (Copilot's personal skills folder), the ones
-  only its own path resolves in a folder that `new`, `resume` and `run-once` pass with `--add-dir`.
-  A project or personal skill of the same name wins, and that is said.
-
-#### Changed
-
-- This is a change for a Copilot agent in a container with a layer list: it now gets skills it did
-  not get before. The default is `split`, as for Claude Code. Action, only to keep the old
-  behaviour: `registry-skills: off` on the agent's entry, or `COMPONENT_REGISTRY_SKILLS_MODE=off`.
 
 The full history is in [CHANGELOG.md](https://github.com/nabil-becker/devcontainer-features/blob/main/src/copilot/CHANGELOG.md).
 
