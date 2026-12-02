@@ -27,7 +27,11 @@ token is refused inside an agent's job and by a session's approve tool.
   (default **6**), under `auto` and by `say new` from a received message, which was unbounded; past it `say new` is refused
   and `auto` drafts. A received message carries an agent's `say` for 24 h, then `say` drafts. Raise `start_rate` (per agent
   or in `policies.local`) if an agent needs more.
-- New audit-register events `start-approved`, `start-auto`, `start-denied`; `verify` prints them under the hop 0.
+- New audit-register events `start-approved`, `start-auto`, `start-denied`; `verify` prints them under the hop 0. Any
+  person of the node may approve any agent's draft (for now).
+- **An empty `receive` result says to go on.** Its structured result adds `"next": "nothing yet: call receive again now; an
+  empty result is normal"` and `"waited"` beside `"message": null`, so an agent whose harness delivers only the JSON of a
+  backgrounded receive keeps its loop (a resident stopped after 55 bare `{"message": null}`). Added fields only.
 - `bundleVersion` defaults to `0.9.8`; the node bundle `facilitator-bundle-v0.9.8` is pinned in `digests.txt` once the
   release publishes it. Rebuild (a hub: its image) to take it.
 

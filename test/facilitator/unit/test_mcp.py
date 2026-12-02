@@ -54,6 +54,10 @@ def test_receive_blocks_and_times_out():
         r = c.call("receive", {"wait_seconds": 2})
         took = time.time() - t0
         assert "nothing yet" in r["content"][0]["text"] and not r["isError"]
+        # the result itself says to go on (a harness may deliver only the structured result of a backgrounded receive)
+        sc = r["structuredContent"]
+        assert sc["message"] is None and sc["next"] == "nothing yet: call receive again now; an empty result is normal", sc
+        assert sc["waited"] == 2 and "call receive again now" in r["content"][0]["text"]
         assert 1.8 <= took < 6, took
         bad = c.call("receive", {"wait_seconds": -1})
         assert bad["isError"]

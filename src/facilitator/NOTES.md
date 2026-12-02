@@ -889,7 +889,9 @@ send it as @scout, approved by you? [y/N] y
 facilitator: s-3f9c0a17d2b4e861 approved by you: sent m-... in c-... to @expert.node-b; its chain begins with your approval, m-... in c-...
 ```
 
-(`--yes` skips the question, never the display; `--as <person>` names who approves when the node has several.) `facilitator
+(`--yes` skips the question, never the display; `--as <person>` names who approves when the node has several.) **Any person
+of the node may approve any agent's draft**: the current rule (the Operator's, 2026-12-02), open to narrowing later to the person
+`start_by` names; the one who approved is recorded in hop 0 and the audit register. `facilitator
 deny s-...` (or the deny tool) drops it. A draft expires after **24 h**; an agent may have **20** waiting.
 
 **The token.** The facilitator computes it, never the agent: SHA-256 over a canonical JSON encoding of the node, the agent, the
@@ -953,6 +955,12 @@ past it, `auto` drafts (a person may still approve: `start auto ... does not app
 received message is refused (`start rate: @scout opened 6 conversations in the last hour; ... allows 6 an hour (start_rate);
 this one was not written`). A person's approved start is not counted. A received message carries an agent's `say` for **24 h**;
 after that `say` drafts. Within a conversation the agent is in, `say` from a fresh received message is unchanged.
+
+**An empty `receive` says to go on, in its result.** When `receive` times out with nothing, its structured result is
+`{"message": null, "next": "nothing yet: call receive again now; an empty result is normal", "waited": <s>}` (0.9.8; `next` and
+`waited` are added fields), and its text says the same. A harness that backgrounds a long `receive` and later hands the agent only
+the JSON result (Claude Code's task notification) used to show `{"message": null}` alone, and a resident gave up its loop after
+55 of them; the instruction now survives. The HTTP endpoint's `receive` text says the same.
 
 **What it does not change.** A person's own `say`, `reply`, an HTTP client's `say` (a root the node vouches for, ADR-0076, held
 by its policy's approval) and the receiving node's approval (gate A) are as before: an approved start reaches another node's

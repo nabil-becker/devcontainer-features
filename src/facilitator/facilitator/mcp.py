@@ -84,6 +84,9 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
 ]
 MAX_MAIL = 200
+# What an empty receive says in its result, not only in its text: a harness that backgrounds a long receive may hand the agent
+# only the structured result later, and the instruction to go on must survive that (0.9.8).
+RECEIVE_AGAIN = "nothing yet: call receive again now; an empty result is normal"
 MAX_LINES = 500
 
 HUMAN_TOOLS = [
@@ -278,7 +281,8 @@ class Server:
                     return text(f"wait_seconds: a whole number of seconds, 0 to {MAX_WAIT}", err=True)
                 got = self._receive(s, rid, wait)
                 if got is None:
-                    return text(f"nothing yet (waited {wait} s); call receive again.", {"message": None})
+                    return text(f"nothing yet (waited {wait} s): call receive again now; an empty result is normal.",
+                                {"message": None, "next": RECEIVE_AGAIN, "waited": wait})
                 asker = got["from"]
                 return text(f"MESSAGE in conversation {got['conversation']} (members: {', '.join(got['members'])}), "
                             f"message {got['message_id']}, {got['hops']} hop(s) from the human who began it:\n"

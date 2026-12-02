@@ -2,9 +2,9 @@
 
 | | |
 |---|---|
-| **Status** | proposed |
+| **Status** | accepted |
 | **Date** | 2026-12-02 |
-| **Deciders** | the Operator; proposed by the host |
+| **Deciders** | the Operator |
 
 ## Context
 
@@ -42,7 +42,8 @@ of conversations, and the turn never expired. Hops bound depth, not breadth.
 3. **Approve is a person's act in a terminal.** `facilitator approve <token>` is refused inside an
    agent's job (the same guard as the other person-only commands) and by a session's approve tool.
    It prints the stored draft whole, recomputes its hash and refuses it when it does not match the
-   token, then asks (or `--yes`). Any person of the node may approve; the one who did is recorded.
+   token, then asks (or `--yes`). Any person of the node may approve any agent's draft (the current rule, the
+   Operator's of 2026-12-02; it may later be narrowed to the person `start_by` names); the one who did is recorded.
    `facilitator deny <token>` (or the deny tool) drops it. A draft expires after 24 h; an agent may
    have 20 waiting.
 4. **The chain is a relay's.** On approval the node writes a hop-0 message signed by the person, in
@@ -124,3 +125,4 @@ is what the rule protects.
 | Date | Change |
 |---|---|
 | 2026-12-02 | First draft. |
+| 2026-12-02 | Accepted by the Operator, with the defaults (start_rate 6 an hour, 24 h turn and draft life, 20 drafts) and any person of the node approving any agent's draft for now. |
