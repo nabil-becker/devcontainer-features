@@ -850,6 +850,114 @@ expose:
   asks, so the receiver holds the delivery, not the bytes. A message to a **person** is shown in their `mail` as before (they
   read it themselves); the gate guards what reaches an agent.
 
+### An agent's opening message: approved start
+
+Every chain begins with a person (ADR-0066). Until 0.9.8 an agent's `say` with no message received to derive from was refused
+("a chain begins with a human"). From 0.9.8 (ADR-0096, the Operator's ruling of 2026-12-02) it becomes a **draft** that the
+agent's person approves by a token, or, where the node's `mesh.yml` says so, goes out under a **standing approval**; either way
+the chain still roots in a hop-0 message signed by a person.
+
+**As the agent sees it.** `say` with no conversation (or `new`) and `to`, or into a conversation it is a member of, with no
+message received (or one received more than 24 h ago), is checked as a write would be (the targets exist, it is a member) and
+answered:
+
+```text
+NOT SENT YET: an opening message of yours (no message received to answer) waits for you's approval. Show them this text and
+the token s-3f9c0a17d2b4e861; they run `facilitator approve s-3f9c0a17d2b4e861` in a terminal (or `facilitator deny
+s-3f9c0a17d2b4e861`). It expires 2026-12-03 10:00:00Z. Any change to the text, the conversation or the targets is another
+draft with another token.
+
+The text:
+@expert.node-b could we compare notes on the release plan?
+```
+
+Nothing is in the record yet: the draft is a file in this node's state (`starts/drafts/<sha256>.json`, mode 600), never
+replicated.
+
+**As the person sees it.** `facilitator mail` (and the MCP `mail` tool, `facilitator status`, the turn hook's line "1 opening
+message of an agent waits for your approval") lists `OPENING MESSAGE s-... of @agent to @... (a new conversation), waiting
+since ..., expires ...: <first line>`. In a plain terminal:
+
+```text
+$ facilitator approve s-3f9c0a17d2b4e861
+facilitator: @scout's opening message, waiting since 2026-12-02 10:00:00Z (expires 2026-12-03 10:00:00Z)
+  to      : @expert.node-b in a new conversation
+  sha256  : 3f9c0a17d2b4e861...  (the full 64 digits)
+  text    :
+    | @expert.node-b could we compare notes on the release plan?
+send it as @scout, approved by you? [y/N] y
+facilitator: s-3f9c0a17d2b4e861 approved by you: sent m-... in c-... to @expert.node-b; its chain begins with your approval, m-... in c-...
+```
+
+(`--yes` skips the question, never the display; `--as <person>` names who approves when the node has several.) `facilitator
+deny s-...` (or the deny tool) drops it. A draft expires after **24 h**; an agent may have **20** waiting.
+
+**The token.** The facilitator computes it, never the agent: SHA-256 over a canonical JSON encoding of the node, the agent, the
+conversation (`new` or its id), the targets (`to`), the mentions and the text (nothing else: no time, no approver), shown as
+`s-` and the first 16 hex digits; `approve` takes any prefix of 12 or more that names one draft. The same draft has the same
+token; any change to it is another. `approve` recomputes the hash from the stored draft and refuses one that no longer matches
+("the stored opening message under s-... does not match its token: it changed after the token was issued. Nothing was sent").
+Why the agent cannot forge an approval: it never writes the record's hop 0 (only `approve` does); `approve` refuses inside an
+agent's job (`CLAUDECODE`, `DEVHOST_JOB_CHILD`, `FACILITATOR_HANDLE`, like `node approve`) and a session's `approve` tool refuses
+a token ("approved by its person in a terminal"); and whatever is stored is printed whole before it is sent, so a draft the
+agent swapped (with a token it computed for it) shows the swapped text to the person. The guard is an environment check, as for
+every person-only command: an agent with a shell that clears those variables can run it; the person's review is the protection
+there.
+
+**The chain.** Approving writes, in a new direct conversation of the person and the agent on this node only, a **hop-0 message
+signed by the person** that records the approval (`Approved start s-...: you reviewed @scout's opening message to
+@expert.node-b in a new conversation and approved it (facilitator approve). sha256 <64 digits>. Its text: ...`), never routed;
+then the **agent's message at hop 1** in the target conversation with `refs` to it, routed as any message. That is the shape a
+person's relay through their agent has always had (person to agent, agent `say new`), so there is no new field or kind (the
+message schema is closed) and nothing changes for a receiver: lock two checks the agent's entry against the card as before, and
+`verify` on another node says the parent is not copied there ("verify it on <home>"). `verify` on this node walks to the
+person's hop 0 and prints `an approved start: you approved the agent's opening message in a terminal (s-... @scout -> c-.../m-...;
+sha256 ...; audit entry ...)`. The audit register holds `start-approved`, `start-auto` and `start-denied`.
+
+**A standing approval: `start: auto`.** The person's per-message approval can be switched off, in the node's own `mesh.yml`
+(whoever edits it acts as a person), per agent and per policy, as an agent's own approval is (0.9.3):
+
+```yaml
+policies:
+  include: starter
+  local: { start_rate: 6 }                  # policies.<name>.start (approve | auto) and .start_rate: per policy
+expose:
+  "*": local
+  scout: { policies: private, start: auto, start_rate: 3, start_by: you }
+```
+
+| Key | Where | Values | Default |
+| --- | --- | --- | --- |
+| `start` | an agent's expose entry, a policy, `policies.local` | `approve` (a person approves each), `auto` (the standing approval) | `approve` |
+| `start_rate` | the same | opening messages an hour, per agent, across all its conversations | 6 |
+| `start_by` | an agent's expose entry | the person the standing approval is recorded under | the node's only human |
+
+The agent's own setting wins, else the tightest of the policies its targets are at (approve when any says approve; `local` for
+this node's own agents). Under `auto` the opening message goes out at once and the hop-0 message is still **signed with the
+person's key**, saying honestly what happened: `Standing approval s-...: @scout's opening message to @expert.node-b in a new
+conversation went out under mesh.yml expose.scout (start: auto), recorded under you; no person reviewed this message. sha256
+...`; `verify` prints `a standing approval (start: auto), recorded under you: no person reviewed the agent's opening message`.
+**`auto` means the person delegated their signature for this agent's opening messages**: the node signs as them without them
+present, as it already does for their MCP session's `say` (the node holds their key: OpenBao, or the fallback file). With
+several humans and no `start_by` (or a `start_by` that is not a human of `facilitator.yml`), the opening message drafts instead
+and the tool says why. `auto` is **refused at a stranger policy**, where `approval: none` is: on an agent exposed through one,
+and as `policies.<stranger>.start`; and at run time an opening message to a stranger policy is never sent under `auto`.
+`facilitator check` (part `agent start`: `* approve (the built-in local), 6 an hour ...; scout auto (mesh.yml expose.scout)`) and
+`facilitator explain <handle>` (`start: auto (mesh.yml expose.scout), at most 3 opening messages an hour ...; approved by or
+recorded under you`) show the setting and where it came from.
+
+**The breadth limit.** Hops bound depth, not breadth: one received message used to let an agent `say new` into any number of
+conversations, for ever. From 0.9.8 an agent opens at most **`start_rate` conversations an hour** on its own (6 by default),
+counted across all its conversations (`starts/rate/<handle>.json`), both under `auto` and by `say new` from a received message;
+past it, `auto` drafts (a person may still approve: `start auto ... does not apply now: start rate ...`) and `say new` from a
+received message is refused (`start rate: @scout opened 6 conversations in the last hour; ... allows 6 an hour (start_rate);
+this one was not written`). A person's approved start is not counted. A received message carries an agent's `say` for **24 h**;
+after that `say` drafts. Within a conversation the agent is in, `say` from a fresh received message is unchanged.
+
+**What it does not change.** A person's own `say`, `reply`, an HTTP client's `say` (a root the node vouches for, ADR-0076, held
+by its policy's approval) and the receiving node's approval (gate A) are as before: an approved start reaches another node's
+agent through that node's own approval like any message.
+
 ### The mesh secret's rotation (ruling H4)
 
 SLIM checks no revocation list, so a revoked node's link could still form until its certificate expired. On every `node revoke`
@@ -1368,7 +1476,7 @@ mistake, not an attacker.
 | `facilitator:node-issuer` | `facilitator node issuer status\|export-root --out <file>\|migrate [--openbao <url>] [--mount <m>] [--token-file <f>]` | The hub's issuer tier (read only); the built-in root CA's key out of the volume to a new file; the built-in CA moved into an OpenBao PKI, the same CA. `export-root` and `migrate` are a person's acts: refused inside an agent's job. |
 | `facilitator:node-status` | `facilitator node status` | The peers part, the admitted cards, a hub's roster, the last refusals (JSON). |
 | (no task) | `facilitator node bundle <domain> --file <pem>`, `node renew`, `node restore-roster`, `node peers` | A federated domain's trust bundle; renew this spoke's certificate now; a hub's roster back from OpenBao or from its volume; the peers part in the foreground (`infra up` starts it). |
-| `facilitator:approve`, `facilitator:deny` | `facilitator approve\|deny <message id \| conversation id \| client>` | A person's answer to what waits (`mail` lists it; gate A, `every-message` and `per-conversation`): approve delivers, deny drops it with a signed notice. `approve` also takes an HTTP client or another node's agent (first contact). Refused inside an agent's job. |
+| `facilitator:approve`, `facilitator:deny` | `facilitator approve\|deny <message id \| conversation id \| client \| token>` | A person's answer to what waits (`mail` lists it; gate A, `every-message` and `per-conversation`): approve delivers, deny drops it with a signed notice. `approve` also takes an HTTP client or another node's agent (first contact), and both take an agent's opening message by its token (`s-...`; approve shows it whole and asks, `--yes` skips the question). Refused inside an agent's job. |
 | `facilitator:http-token` | `facilitator http token <client> [--label ..] [--as <person>]` | A bearer token for an HTTP client, shown once (only its hash is kept). A person's act: refused inside an agent's job. |
 | `facilitator:http-forget` | `facilitator http forget <client>` | Lets a revoked or denied client back as new (an OAuth login enrols again, held for approval). A person's act; a live client is refused. |
 | `facilitator:http` | `facilitator http list\|audit\|approve <client>\|deny <client>\|revoke <client>` | The clients (no secret), the audit chain, first-contact approval, the end of a client's token. `approve`, `deny` and `revoke` are a person's acts. `http serve` is what the `http` infra part runs. |
@@ -1399,7 +1507,7 @@ An agent's:
 | --- | --- | --- |
 | `receive` | `wait_seconds?` (0 to 3600) | `MESSAGE in conversation ...` with `structuredContent.message` {conversation, message_id, from, text, members, hops, parts}; or `nothing yet`. Several replies to one question waiting at once come as one turn (the collector, plain joining). |
 | `reply` | `text`, `to?` | Answers what `receive` handed over (`reply_to`, hops + 1); no mention: back to the asker. Completes the delivery's A2A task. |
-| `say` | `text`, `conversation?` (an id or `new`), `to?` | A turn in another conversation; needs a message received first (every chain begins with a human). |
+| `say` | `text`, `conversation?` (an id or `new`), `to?` | A turn in another conversation, from the message received (hop + 1; a new conversation counts toward `start_rate`). With none received (or one older than 24 h): an opening message, a draft its person approves by token (`NOT SENT YET ... s-...`), or sent at once under `start: auto` ("An agent's opening message: approved start"). |
 | `who` | none | The handles, attached or not, and your conversations. |
 
 A person's (none of them waits):
@@ -1411,7 +1519,7 @@ A person's (none of them waits):
 | `transcript` | `conversation`, `limit?` (1 to 500, default 50) | A conversation you are in: its last `limit` messages with their routes and notices, and how many earlier ones are not shown. |
 | `continue` | `conversation` | A paused conversation runs another hop limit (and its budget is reset); its last held message is delivered. The only thing that resets the hops. |
 | `approve` | `client` | An HTTP client's or another node's agent's first contact (its name), or one held message or conversation (its id, `m-...` or `c-...`, from `mail`): what waits is delivered. |
-| `deny` | `message` | A held message or conversation (its id from `mail`): not delivered; the sender's node gets a signed notice in the conversation. |
+| `deny` | `message` | A held message or conversation (its id from `mail`): not delivered; the sender's node gets a signed notice in the conversation. Or an agent's opening message (its token, `s-...`): dropped. (An opening message is approved only in a terminal: `facilitator approve s-...`.) |
 | `who` | none | As an agent's. |
 
 An **HTTP client's** (over `facilitator http serve`, never `human`; "MCP over HTTP for CLIs" above): `who` (only what its

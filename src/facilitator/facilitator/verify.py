@@ -58,6 +58,12 @@ class Walker:
                     d = e.get("detail", "")
                     who = d.split(":")[0].replace("agent override, ", "")
                     out.append(f"{c}/{mid}  no approval: agent override, {who} ({d.split(': ', 1)[-1]}; audit entry {e['entry'][:12]})")
+                elif e["event"] == "start-approved" and e["subject"] == mid:
+                    out.append(f"{c}/{mid}  an approved start: {e['by']} approved the agent's opening message in a terminal "
+                               f"({e.get('detail', '')}; audit entry {e['entry'][:12]})")
+                elif e["event"] == "start-auto" and e["subject"] == mid:
+                    out.append(f"{c}/{mid}  a standing approval (start: auto), recorded under {e['by']}: no person reviewed the "
+                               f"agent's opening message ({e.get('detail', '')}; audit entry {e['entry'][:12]})")
         except Exception:                      # noqa: BLE001 - the notice is the record; the audit register may be absent here
             pass
         for n in proj["notices"]:

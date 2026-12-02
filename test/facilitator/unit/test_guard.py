@@ -177,11 +177,9 @@ def test_say_needs_a_human_chain():
     try:
         fac = e.register_all()
         j = e.session(fac, "jester")
-        try:
-            j.say(None, "hello", ["third"])
-            raise AssertionError("a participant began a chain")
-        except FacilitatorError as x:
-            assert "begins with a human" in str(x)
+        # with no message received, say is a draft a person approves (0.9.8, ADR 0096; test_start.py): nothing is written
+        r = j.say(None, "hello", ["third"])
+        assert r["status"] == "waiting" and r["draft"].startswith("s-") and fac.record.conversations() == [], r
         fac.state.seen("jester")
         fac.send("you", "@jester ask third")
         j.receive(0)

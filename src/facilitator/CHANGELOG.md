@@ -6,6 +6,31 @@ of the Feature and whether they must act (an option renamed, a task removed, a r
 The version in `devcontainer-feature.json` is bumped in the same change that adds its entry
 here; `task lint` fails when the entry is missing.
 
+## [0.9.8] - 2026-12-02
+
+**An agent can open a conversation for its person: the approved start (ADR 0096).** An agent's `say` with no message
+received (or one received more than 24 h ago) was refused ("a chain begins with a human"). It is now a **draft** kept in the
+node's own state, and the tool answers with a **token** the facilitator computes (SHA-256 over the exact draft: agent,
+conversation, targets, mentions, text). The agent shows its person the text and the token; the person runs
+`facilitator approve s-...` in a terminal, which shows the stored draft whole, refuses it when it no longer matches the
+token, and sends it: a hop-0 message signed by the person records the approval, and the agent's message follows at hop 1
+with `refs` to it, the shape a relay always had, so `verify` and older receivers see an ordinary chain (no wire change).
+`facilitator deny s-...` drops one; drafts expire after 24 h; `mail`, `status` and the turn hook list them. `approve` of a
+token is refused inside an agent's job and by a session's approve tool.
+- **A standing approval, `start: auto`.** `mesh.yml` may switch the per-message approval off, per agent
+  (`expose.<agent>: { policies: ..., start: auto, start_rate: 3, start_by: you }`) or per policy (`policies.<name>.start`).
+  The opening message then goes out at once, still rooted in a person-signed hop 0 that says "no person reviewed this
+  message" and the setting it went out under: `auto` means the person delegated their signature for that agent's opening
+  messages. Refused for an agent exposed through a stranger policy and on a stranger policy (`check`), and never applied
+  to a stranger target at run time. `check` (`agent start`) and `explain <handle>` show the setting and its source.
+- **The breadth limit (act if your agents fan out).** An agent opens at most `start_rate` conversations an hour on its own
+  (default **6**), under `auto` and by `say new` from a received message, which was unbounded; past it `say new` is refused
+  and `auto` drafts. A received message carries an agent's `say` for 24 h, then `say` drafts. Raise `start_rate` (per agent
+  or in `policies.local`) if an agent needs more.
+- New audit-register events `start-approved`, `start-auto`, `start-denied`; `verify` prints them under the hop 0.
+- `bundleVersion` defaults to `0.9.8`; the node bundle `facilitator-bundle-v0.9.8` is pinned in `digests.txt` once the
+  release publishes it. Rebuild (a hub: its image) to take it.
+
 ## [0.9.7] - 2026-12-01
 
 **The one-line `expose` entry in NOTES now works.** `build: { policies: [private], approval: none }` was refused by

@@ -9,7 +9,8 @@ import json
 import time
 from dataclasses import dataclass, field
 
-from . import __version__, clients as clients_mod, collector, directory, guard, mesh as mesh_mod, participants, router, transport
+from . import __version__, clients as clients_mod, collector, directory, guard, mesh as mesh_mod, participants, router, \
+    starts as starts_mod, transport
 from .infra import Infra
 from .record import FACILITATOR, Record, RecordError, new_id
 from .settings import Settings
@@ -41,6 +42,7 @@ class Turn:
     root_thread: str
     hops: int
     tasks: list[tuple[str, str]] = field(default_factory=list)     # (conversation, task)
+    at: float = field(default_factory=time.time)                   # when it was received: say derives from it for TURN_HOURS
 
 
 class Facilitator:
@@ -61,6 +63,7 @@ class Facilitator:
         from .audit import Audit
         self.audit = Audit(self)
         self.clients.sink = self.audit.on_line          # every enrolment event is also a signed entry (ruling HC3)
+        self.drafts = starts_mod.Drafts(self.state)     # an agent's opening messages waiting for a person (ADR 0096)
 
     # ------------------------------------------------------------ parts, made when first needed
 
@@ -1031,17 +1034,245 @@ class Facilitator:
         return self.dispatch(turn.conv, mid, tr)
 
     def say(self, handle: str, turn: Turn | None, conv: str | None, text: str, to: list[str] | None = None, tr=None) -> dict:
-        if turn is None:
-            raise FacilitatorError("a chain begins with a human: say needs a message you received (call receive first)")
+        """An agent's turn in another conversation. With a message received (and not older than TURN_HOURS) it derives from that
+        message, one hop more; opening a new conversation that way counts toward the agent's start_rate (the breadth limit).
+        With none it is an opening message of the agent's own: a draft a person approves (approved start), or, where mesh.yml
+        says `start: auto`, sent under that standing approval (ADR 0096)."""
+        if turn is None or time.time() - turn.at > starts_mod.TURN_HOURS * 3600:
+            return self.start(handle, conv, text, to, tr)
         self.http_precheck(handle, text)
         if not conv or conv == "new":
             named = [h for h in dict.fromkeys([*(to or []), *router.mentions(text, self.nodes())]) if h not in ("all", handle)]
             if not named:
                 raise FacilitatorError("say in a new conversation needs someone to say it to: to=[handle]")
+            self.check_breadth(handle, self.target_policies(handle, named))
             conv = self.new_conversation(handle, named)
+            self.drafts.note_opened(handle)
         refs = [{"thread": turn.conv, "message_id": turn.message_id}]
         mid = self.write(conv, handle, text, to, None, turn.root, turn.root_thread, turn.hops + 1, refs)
         return self.dispatch(conv, mid, tr)
+
+    # ------------------------------------------------------------ an agent's opening message (approved start, ADR 0096)
+
+    def target_policies(self, handle: str, named: list[str] | None = None, conv: str | None = None) -> frozenset:
+        """The policies an opening message reaches: each target's (another node's agent by its card, an HTTP client by the
+        HTTP policy, this node's own `local`), or a conversation's members'."""
+        out = set()
+        if conv:
+            _, proj, _ = self.record.read(conv)
+            th = proj["thread"]
+            out |= set(self.conv_level(th))
+            if any(self.local_of(m) not in (None, handle) for m in th["members"]):
+                out.add(mesh_mod.LOCAL)
+            return frozenset(out or {mesh_mod.LOCAL})
+        remote = self.remote()
+        for n in named or []:
+            try:
+                q = self.resolve_one(n.lower().lstrip("@"))
+            except FacilitatorError:
+                q = n
+            if q in remote:
+                out.add(remote[q]["level"])
+            elif self.is_http(q):
+                out.add(self.mesh.http_policy())
+            else:
+                out.add(mesh_mod.LOCAL)
+        return frozenset(x for x in out if x) or frozenset({mesh_mod.LOCAL})
+
+    def start_mode(self, handle: str, policies) -> tuple[str, str]:
+        """(approve | auto, where it came from) for an agent's opening message to these policies: the agent's own expose entry
+        (mesh.yml expose.<handle>.start), else the tightest of the policies' `start` (approve when any says approve). Never
+        auto toward a stranger policy, whatever mesh.yml says."""
+        pols = sorted(policies) or [mesh_mod.LOCAL]
+        stranger = [p for p in pols if self.mesh.is_stranger(p)]
+        own = self.mesh.agent_start(handle).get("start")
+        if own:
+            if own[0] == "auto" and stranger:
+                return "approve", f"policy {stranger[0]} is a stranger policy (never auto)"
+            return own
+        src = ""
+        for p in pols:
+            v, src = self.mesh.limit(p, "start")
+            if v != "auto" or p in stranger:
+                return "approve", src
+        return "auto", src
+
+    def start_rate(self, handle: str, policies) -> tuple[int, str]:
+        """(opening messages an hour, where it came from): the agent's own expose start_rate, else the tightest of the
+        policies'."""
+        own = self.mesh.agent_start(handle).get("start_rate")
+        if own:
+            return int(own[0]), own[1]
+        return min((self.mesh.limit(p, "start_rate", self.s) for p in sorted(policies) or [mesh_mod.LOCAL]), key=lambda x: x[0])
+
+    def check_breadth(self, handle: str, policies) -> None:
+        """The breadth limit: an agent opens at most start_rate conversations an hour on its own (from a received message, or
+        under a standing approval), counted across all its conversations. A person's approved start is not counted."""
+        n, src = self.start_rate(handle, policies)
+        have = self.drafts.opened(handle)
+        if have >= n:
+            raise FacilitatorError(f"start rate: @{handle} opened {have} conversations in the last hour; {src} allows {n} an "
+                                   "hour (start_rate); this one was not written")
+
+    def start_person(self, handle: str) -> tuple[str | None, str]:
+        """(the person an agent's opening message is approved by or recorded under, why not): the agent's expose start_by, else
+        the node's only person; None when that cannot be told."""
+        humans = list(self.humans())
+        own = self.mesh.agent_start(handle).get("start_by")
+        if own:
+            if own[0] not in humans:
+                return None, f"{own[1]} start_by {own[0]} is not a human of facilitator.yml ({', '.join(humans) or 'none'})"
+            return own[0], ""
+        if len(humans) == 1:
+            return humans[0], ""
+        if not humans:
+            return None, "facilitator.yml names no human, so nobody can approve an opening message here"
+        return None, f"facilitator.yml has several humans ({', '.join(humans)}): name one with start_by in mesh.yml expose"
+
+    def start(self, handle: str, conv: str | None, text: str, to: list[str] | None = None, tr=None) -> dict:
+        """An agent's opening message: checked as a write would be, then a draft (approve) or sent at once under the standing
+        approval (auto). A draft is never written to the record: nothing is sent until a person approves it."""
+        text = (text or "").strip()
+        if not text:
+            raise FacilitatorError("an empty message")
+        if self.is_http(handle):
+            raise FacilitatorError(f"{handle} is an HTTP client: its say begins a conversation the node vouches for")
+        self.http_precheck(handle, text)
+        tos = list(dict.fromkeys(t.lower().lstrip("@") for t in to)) if to else []
+        if not conv or conv == "new":
+            conv = "new"
+            named = [h for h in dict.fromkeys([*tos, *router.mentions(text, self.nodes())]) if h not in ("all", handle)]
+            if not named:
+                raise FacilitatorError("say in a new conversation needs someone to say it to: to=[handle]")
+            for n in named:
+                q = self.resolve_one(n)
+                if q not in self.known() | set(self.humans()) or q == FACILITATOR:
+                    raise FacilitatorError(f"{n} is not registered (facilitator participants lists them)")
+            pols = self.target_policies(handle, named)
+        else:
+            try:
+                _, proj, _ = self.record.read(conv)
+            except RecordError:
+                proj = {"thread": None}
+            if proj["thread"] is None:
+                raise FacilitatorError(f"no conversation {conv}")
+            if self.p(conv, handle) not in proj["thread"]["members"]:
+                raise FacilitatorError(f"{handle} is not a member of {conv}")
+            pols = self.target_policies(handle, conv=conv)
+        d = {"v": 1, "node": self.mesh.node_id, "agent": handle, "conversation": conv, "to": tos,
+             "mentions": router.mentions(text, self.nodes()), "text": text}
+        person, why = self.start_person(handle)
+        mode, src = self.start_mode(handle, pols)
+        note = ""
+        if mode == "auto":
+            if person is None:
+                note = f"start auto ({src}) does not apply: {why}"
+            else:
+                try:
+                    self.check_breadth(handle, pols)
+                except FacilitatorError as e:
+                    note = f"start auto ({src}) does not apply now: {e}"
+            if not note:
+                h = starts_mod.digest(d)
+                r = self._open_start(d, h, person, "standing", src, tr)
+                self.drafts.note_opened(handle)
+                return r
+        now = time.time()
+        d = {**d, "created": now, "expires": now + starts_mod.DRAFT_HOURS * 3600, "approver": person or "",
+             "mode": mode, "source": src, "note": note}
+        try:
+            h, d, _ = self.drafts.put(d)
+        except starts_mod.StartError as e:
+            raise FacilitatorError(str(e)) from None
+        tok = starts_mod.token(h)
+        who = person or f"a person of this node ({', '.join(self.humans()) or 'none named in facilitator.yml'})"
+        return {"draft": tok, "sha256": h, "status": "waiting", "approver": who, "conversation": conv, "to": tos,
+                "text": d["text"], "expires": _ago(d["expires"]), "note": d.get("note", ""), "delivered": False,
+                "start": {"how": "draft", "mode": mode, "source": src}}
+
+    def pending_starts(self) -> list[dict]:
+        """The drafts waiting for a person, oldest first (the expired ones are dropped)."""
+        out = []
+        for h, d in self.drafts.all():
+            targets = d["to"] or d["mentions"]
+            out.append({"token": starts_mod.token(h), "sha256": h, "agent": d["agent"], "conversation": d["conversation"],
+                        "to": targets, "line": (d["text"].strip().splitlines() or [""])[0][:80], "text": d["text"],
+                        "created": _ago(d.get("created")), "expires": _ago(d.get("expires")), "approver": d.get("approver", "")})
+        return out
+
+    def find_start(self, tok: str) -> tuple[str, dict]:
+        """(hash, draft) for a token: one draft, unexpired, whose stored content still hashes to it; FacilitatorError else."""
+        if not starts_mod.is_token(tok):
+            raise FacilitatorError(f"{tok!r} is not an opening message's token (s- and at least {starts_mod.MIN_TOKEN} hex digits)")
+        got = self.drafts.find(tok)
+        if not got:
+            raise FacilitatorError(f"no opening message waits under {tok} (facilitator mail lists them; one expires after "
+                                   f"{starts_mod.DRAFT_HOURS} h)")
+        if len(got) > 1:
+            raise FacilitatorError(f"{tok} names {len(got)} opening messages: give more of the token "
+                                   f"({', '.join(starts_mod.token(h) for h, _ in got)})")
+        h, d = got[0]
+        try:
+            again = starts_mod.digest(d)
+        except (KeyError, TypeError):
+            again = ""
+        if again != h or not h.startswith(tok[len(starts_mod.PREFIX):]):
+            raise FacilitatorError(f"the stored opening message under {tok} does not match its token: it changed after the token "
+                                   "was issued. Nothing was sent; deny it (facilitator deny " + tok + ") and ask the agent again")
+        if d.get("expires", 0) <= time.time():
+            self.drafts.drop(h)
+            raise FacilitatorError(f"the opening message under {tok} expired ({starts_mod.DRAFT_HOURS} h after it was made); "
+                                   "nothing was sent: ask the agent again")
+        return h, d
+
+    def approve_start(self, tok: str, by: str, tr=None) -> dict:
+        """A person's act (`facilitator approve <token>` in a terminal): the stored draft, checked against its token, is sent:
+        hop 0 by the person (recording the approval), hop 1 by the agent with refs to it."""
+        if by not in self.humans():
+            raise FacilitatorError(f"{by} is not a human of facilitator.yml (humans: {', '.join(self.humans())})")
+        h, d = self.find_start(tok)            # any person of the node may approve; the one who did is recorded in hop 0
+        r = self._open_start(d, h, by, "approved", "", tr)
+        self.drafts.drop(h)
+        return r
+
+    def deny_start(self, tok: str, by: str) -> dict:
+        got = self.drafts.find(tok) if starts_mod.is_token(tok) else []
+        if len(got) != 1:
+            raise FacilitatorError(f"no single opening message waits under {tok} (facilitator mail lists them)")
+        h, d = got[0]
+        self.drafts.drop(h)
+        self.audit_event("start-denied", starts_mod.token(h), by, f"@{d.get('agent')}'s opening message; sha256 {h}")
+        return {"token": starts_mod.token(h), "agent": d.get("agent"), "denied_by": by, "sent": False}
+
+    def _open_start(self, d: dict, h: str, person: str, how: str, source: str, tr=None) -> dict:
+        """Writes an opening message: the person's hop 0 in a conversation of the person and the agent (this node only), then the
+        agent's message at hop 1 with refs to it, routed as any message. `how`: approved (a person reviewed this draft) or
+        standing (mesh.yml start: auto; nobody reviewed it, and hop 0 says so)."""
+        agent, tok = d["agent"], starts_mod.token(h)
+        targets = ", ".join("@" + t for t in (d["to"] or d["mentions"])) or "its members"
+        where = "a new conversation" if d["conversation"] == "new" else f"conversation {d['conversation']}"
+        if how == "approved":
+            head = (f"Approved start {tok}: {person} reviewed @{agent}'s opening message to {targets} in {where} and approved it "
+                    f"(facilitator approve). sha256 {h}.")
+        else:
+            head = (f"Standing approval {tok}: @{agent}'s opening message to {targets} in {where} went out under {source} "
+                    f"(start: auto), recorded under {person}; no person reviewed this message. sha256 {h}.")
+        body = d["text"]
+        room = 30000 - len(head)
+        quoted = body if len(body) <= room else body[:room] + f"\n[... {len(body)} characters in all; the hash covers all of them]"
+        conv = d["conversation"]
+        if conv == "new":                      # first: a target another node would refuse is refused before anything is written
+            named = [x for x in dict.fromkeys([*d["to"], *d["mentions"]]) if x not in ("all", agent)]
+            conv = self.new_conversation(agent, named)
+        start = self.new_conversation(person, [agent], title=f"opening message {tok} of {agent}")
+        mid0 = self.write(start, person, f"{head}\nIts text:\n{quoted}", None, None, None, None, 0)
+        mid1 = self.write(conv, agent, d["text"], d["to"] or None, None, mid0, start, 1)
+        self.audit_event("start-approved" if how == "approved" else "start-auto", mid0, person,
+                         f"{tok} @{agent} -> {conv}/{mid1}; sha256 {h}" + (f"; {source}" if source else ""))
+        r = self.dispatch(conv, mid1, tr)
+        r["start"] = {"how": how, "token": tok, "sha256": h, "by": person, "root": mid0, "root_conversation": start,
+                      "source": source}
+        return r
 
     def ingest(self, raw: bytes) -> None:
         """A SLIM delivery: its packets checked and put in the store (a copy already there is the same id)."""
@@ -1137,18 +1368,21 @@ class Facilitator:
         out, rest = msgs[:limit], msgs[limit:]
         approvals = self.pending_approvals() if handle in self.humans() else []
         held = self.held_messages() if handle in self.humans() else []
+        starts = self.pending_starts() if handle in self.humans() else []
         if mark:
             read: dict[str, list[str]] = {}
             for m in out:
                 read.setdefault(m["conversation"], []).append(m["message_id"])
             self.state.mark_read(handle, read)
         return {"messages": out, "more": len(rest), "conversations": convs,
-                "paused": [c["conversation"] for c in convs if c["paused"]], "approvals": approvals, "held": held}
+                "paused": [c["conversation"] for c in convs if c["paused"]], "approvals": approvals, "held": held,
+                "starts": starts}
 
     def mail_notice(self, handle: str) -> str:
         """The turn hook's one line ('' when nothing is unread), read only. A fingerprint of the
         conversations and of what was read lets a turn with nothing new skip reading the record."""
-        fp = [self.state.conversations_stamp(), self.state.marks_stamp(handle), self.clients.stamp()]
+        fp = [self.state.conversations_stamp(), self.state.marks_stamp(handle), self.clients.stamp(), self.drafts.stamp(),
+              int(time.time() // 3600)]
         cache = self.state.mail / f"{handle}.notice"
         try:
             c = json.loads(cache.read_text())
@@ -1158,7 +1392,8 @@ class Facilitator:
             pass
         msgs, convs = self.unread(handle)
         human = handle in self.humans()
-        line = notice_line(msgs, convs, self.pending_approvals() if human else [], self.held_messages() if human else [])
+        line = notice_line(msgs, convs, self.pending_approvals() if human else [], self.held_messages() if human else [],
+                           self.pending_starts() if human else [])
         try:
             self.state.write_private(cache, json.dumps({"fp": fp, "line": line}) + "\n")
         except OSError:
@@ -1167,14 +1402,18 @@ class Facilitator:
 
 
 def notice_line(msgs: list[dict], convs: list[dict], approvals: list[dict] | None = None,
-                held: list[dict] | None = None) -> str:
+                held: list[dict] | None = None, starts: list[dict] | None = None) -> str:
     waits = f"{len(held)} message{'s' if len(held) != 1 else ''} held for your approval" if held else ""
+    opening = (f"{len(starts)} opening message{'s' if len(starts) != 1 else ''} of an agent wait{'' if len(starts) != 1 else 's'} "
+               f"for your approval (facilitator mail shows them; facilitator approve <token> in a terminal)") if starts else ""
     if not msgs:
         parts = [f"{a['client']} waits for approval ({a['held']} held)" for a in approvals or []]
         if waits:
             parts.append(waits + " (facilitator mail; the approve and deny tools, or facilitator approve <message>)")
         elif parts:
             parts[-1] += " (the approve tool, or facilitator http approve)"
+        if opening:
+            parts.append(opening)
         return ("Facilitator: " + ", ".join(parts)) if parts else ""
     ids = list(dict.fromkeys(m["conversation"] for m in msgs))
     paused = [c["conversation"] for c in convs if c["paused"] and c["conversation"] in ids]
@@ -1186,6 +1425,8 @@ def notice_line(msgs: list[dict], convs: list[dict], approvals: list[dict] | Non
         line += "; waiting for approval: " + ", ".join(a["client"] for a in approvals)
     if waits:
         line += "; " + waits
+    if opening:
+        line += "; " + opening
     return line
 
 
@@ -1281,6 +1522,9 @@ class Session:
         """A person approves an HTTP client or another node's agent (first contact), or a held message or conversation
         (every-message, per-conversation: an id of mail's list): what waits is delivered."""
         self._human_only("approve")
+        if starts_mod.is_token(client):
+            raise FacilitatorError("an agent's opening message is approved by its person in a terminal, not by a session's tool: "
+                                   f"facilitator approve {client} shows the text and asks (ADR 0096)")
         if client[:2] in ("m-", "c-"):
             return self.fac.answer_message(client, self.handle, True)
         return self.fac.approve_client(client, self.handle)
@@ -1288,6 +1532,8 @@ class Session:
     def deny(self, target: str) -> dict:
         """A person denies a held message or conversation: it is not delivered, and the sender is told by a signed notice."""
         self._human_only("deny")
+        if starts_mod.is_token(target):
+            return self.fac.deny_start(target, self.handle)
         if target[:2] not in ("m-", "c-"):
             raise FacilitatorError(f"deny takes a held message or conversation id ({'facilitator mail lists them'}); "
                                    "a client is denied with facilitator http deny")

@@ -67,10 +67,13 @@ ISSUER_KEYS = ("domain", "openbao", "mount", "role", "kv", "approle", "ssh_agent
 SSH_AGENT_KEYS = ("socket", "key")
 FINGERPRINT_RE = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
 DIRECTORY_KEYS = ("peering", "firewall", "open_oci")
-LIMIT_KEYS = ("hops", "budget", "rate", "copy", "approval", "approval_ttl", "svid_ttl", "max_packet", "http_receive_wait")
+LIMIT_KEYS = ("hops", "budget", "rate", "copy", "approval", "approval_ttl", "svid_ttl", "max_packet", "http_receive_wait",
+              "start", "start_rate")
 POLICY_KEYS = ("stranger", "http") + LIMIT_KEYS
 COPIES = ("full", "member", "addressed")
 APPROVALS = ("none", "first-contact", "every-message", "per-conversation")
+START_MODES = ("approve", "auto")                             # an agent's opening message: a person approves each, or a standing approval (0.9.8)
+START_KEYS = ("start", "start_rate", "start_by")              # what an agent's expose entry may set for its opening messages
 MESSAGE_APPROVALS = ("every-message", "per-conversation")      # a person answers for messages, not for a sender
 LOCAL = "local"              # the one built-in: no policy, the node's own agents (reached by nothing from another node)
 POLICY_NAME_RE = re.compile(r"[a-z][a-z0-9-]{0,31}")
@@ -79,10 +82,10 @@ NO_POLICIES = ("policies: this node defines no policies. Add `policies: starter`
 # What a policy that does not say otherwise gets: the most restrictive of each key, never a named policy's values. The policies
 # themselves (their listeners, limits and approval) come from mesh.yml, or from a starter it includes (starters.py).
 GENERIC_LIMITS = {"hops": 2, "budget": 10, "rate": 3, "copy": "addressed", "approval": "first-contact", "approval_ttl": "30d",
-                  "svid_ttl": "1h", "max_packet": "16KiB", "http_receive_wait": "25s"}
+                  "svid_ttl": "1h", "max_packet": "16KiB", "http_receive_wait": "25s", "start": "approve", "start_rate": 6}
 # The built-in `local` (the node's own agents): nothing from another node reaches it, so no message approval.
 LOCAL_LIMITS = {"hops": 6, "budget": 40, "rate": 10, "copy": "full", "approval": "none", "approval_ttl": "none",
-                "svid_ttl": "24h", "max_packet": "1MiB", "http_receive_wait": "300s"}
+                "svid_ttl": "24h", "max_packet": "1MiB", "http_receive_wait": "300s", "start": "approve", "start_rate": 6}
 OPTION_LIMITS = {"hops": "FACILITATOR_HOP_LIMIT", "budget": "FACILITATOR_MESSAGE_BUDGET", "rate": "FACILITATOR_RATE_LIMIT"}
 DOMAIN_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
 NODE_ID_RE = re.compile(r"[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?")
@@ -196,6 +199,7 @@ class Mesh:
     expose: dict = field(default_factory=dict)
     policies: dict = field(default_factory=dict)           # name -> Policy, from `policies:` (or a starter); the only source of policies
     expose_approval: dict = field(default_factory=dict)      # expose key -> a per-agent approval (the map form), 0.9.3
+    expose_start: dict = field(default_factory=dict)         # expose key -> {start, start_rate, start_by} (the map form), 0.9.8
     limits_file: dict = field(default_factory=dict)         # the deprecated top-level `limits:` (still read in 0.9.4, merged over the policy)
     local_spec: dict = field(default_factory=dict)          # settings of the built-in `local`, from `policies.local` (settings only)
     findings: list = field(default_factory=list)
@@ -315,6 +319,16 @@ class Mesh:
                 return self.expose_approval[k], f"mesh.yml expose.{k}"
         return None
 
+    def agent_start(self, handle: str) -> dict:
+        """{key: (value, where it came from)} of what an agent's own expose entry sets for its opening messages (start,
+        start_rate, start_by), matched as exposure() matches; a key it does not set is absent."""
+        out: dict = {}
+        keys = [k for k in self.expose_start if (sid := parse_id(k)) and sid.node == self.node_id and sid.handle == handle]
+        for k in keys + [handle, "*"]:
+            for key, v in (self.expose_start.get(k) or {}).items():
+                out.setdefault(key, (v, f"mesh.yml expose.{k}"))
+        return out
+
     def limit(self, policy: str, key: str, settings=None) -> tuple:
         """(the effective value, where it came from): the generic most-restrictive default (the built-in values for `local`), then
         the Feature option (hops, budget, rate), then the policy's own definition in mesh.yml, then mesh.yml's limits for it."""
@@ -333,7 +347,7 @@ class Mesh:
         f = (self.limits_file.get(policy) or {}).get(key)
         if f is not None:
             v, src = f, f"mesh.yml limits.{policy}.{key} (deprecated: move it into policies.{policy})"
-        if key in ("hops", "budget", "rate"):
+        if key in ("hops", "budget", "rate", "start_rate"):
             v = int(v)
         return v, src
 
@@ -423,10 +437,17 @@ def _check_ssh_agent(issuer: dict, add) -> None:
 def _limit_value(m: "Mesh", lv: str, k: str, v):
     """One limit key's value for policy `lv`, checked against what the policy is (stranger); MeshError when it is not valid."""
     L = m.policies.get(lv)
-    if k in ("hops", "budget", "rate"):
+    if k in ("hops", "budget", "rate", "start_rate"):
         if not str(v).isdigit() or int(v) < 1:
             raise MeshError(f"{v!r}: a whole number, 1 or more")
         return int(v)
+    if k == "start":
+        if v not in START_MODES:
+            raise MeshError(f"{v!r}: {', '.join(START_MODES)}")
+        if L is not None and L.stranger and v == "auto":
+            raise MeshError("auto is refused for a stranger policy: an agent's opening message to a node you do not run is "
+                            "approved by a person, each one")
+        return v
     if k == "copy":
         if v not in COPIES:
             raise MeshError(f"{v!r}: {', '.join(COPIES)}")
@@ -530,6 +551,35 @@ def _check_policies(m: "Mesh", raw: dict, add) -> None:
                                           ("expose",) if raw.get("expose") else ("limits",) if raw.get("limits") else ("role",)))
 
 
+def _start_findings(m: "Mesh", k: str, names: list, st: dict, add) -> bool:
+    """The opening-message keys of an expose entry (0.9.8): a finding for each bad one; True when there was one. `start: auto`
+    is refused where `approval: none` is (an agent exposed through a stranger policy)."""
+    bad = False
+    s = st.get("start")
+    if s is not None and s not in START_MODES:
+        add("bad-value", f"expose: {k}: start {s!r} is not one of {', '.join(START_MODES)}", "expose", k, "start")
+        bad = True
+    elif s == "auto" and any(m.policies[x].stranger for x in names if x in m.policies):
+        add("bad-value", f"expose: {k}: start auto is refused for an agent exposed through a stranger policy "
+                         f"({', '.join(x for x in names if m.policies[x].stranger)}): its opening messages are approved by a "
+                         "person, each one, as approval none is refused there", "expose", k, "start")
+        bad = True
+    r = st.get("start_rate")
+    if r is not None:
+        if isinstance(r, bool) or not str(r).isdigit() or int(r) < 1:
+            add("bad-value", f"expose: {k}: start_rate {r!r}: a whole number of opening messages an hour, 1 or more",
+                "expose", k, "start_rate")
+            bad = True
+        else:
+            st["start_rate"] = int(r)
+    b = st.get("start_by")
+    if b is not None and not HANDLE_RE.fullmatch(str(b)):
+        add("bad-value", f"expose: {k}: start_by {b!r}: the handle of a person of this node (facilitator.yml humans)",
+            "expose", k, "start_by")
+        bad = True
+    return bad
+
+
 def _check(m: Mesh, raw: dict, text: str) -> None:
     f = m.findings
 
@@ -587,14 +637,16 @@ def _check(m: Mesh, raw: dict, text: str) -> None:
     for k, spec in expose.items():
         ap = None
         if isinstance(spec, dict):
-            extra = sorted(set(spec) - {"policy", "policies", "approval"})
+            extra = sorted(set(spec) - {"policy", "policies", "approval", *START_KEYS})
             if extra or not ({"policy", "policies"} & set(spec)):
-                add("bad-value", f"expose: {k}: the map form is {{policies, approval}} (approval optional); "
+                add("bad-value", f"expose: {k}: the map form is {{policies, approval, start, start_rate, start_by}} (all but "
+                                 "policies optional); "
                                  + (f"{', '.join(extra)} is unknown" if extra else "policies is missing"), "expose", k)
                 continue
             lv, ap = spec.get("policies", spec.get("policy")), spec.get("approval")
+            st = {x: spec[x] for x in START_KEYS if spec.get(x) is not None}
         else:
-            lv = spec
+            lv, st = spec, {}
         names = [str(x) for x in lv] if isinstance(lv, list) else [str(lv)]
         names = [x for x in names if x != LOCAL]                # `local` is no policy: the node's own agents only
         if k != "*" and not HANDLE_RE.fullmatch(str(k)) and parse_id(str(k)) is None:
@@ -613,10 +665,14 @@ def _check(m: Mesh, raw: dict, text: str) -> None:
             add("bad-value", f"expose: {k}: approval none is refused for a stranger policy ({', '.join(x for x in names if m.policies[x].stranger)}); "
                              "only an agent exposed to member policies (locked down by its own settings) may skip approval, since a "
                              "stranger is not known", "expose", k, "approval")
+        elif _start_findings(m, str(k), names, st, add):
+            continue
         else:
             m.expose[str(k)] = tuple(dict.fromkeys(names))
             if ap is not None:
                 m.expose_approval[str(k)] = ap
+            if st:
+                m.expose_start[str(k)] = st
     limits = raw.get("limits") or {}
     if not isinstance(limits, dict):
         add("bad-value", "limits: a map of policy to its keys", "limits")

@@ -49,12 +49,15 @@ def persona(handle: str, human: bool = False) -> str:
                 "answer an agent on your own: say only what the person asked you to say, since every message "
                 "counts as a hop. When a conversation is paused, tell the person; call continue only when they "
                 "ask. When mail says an HTTP client waits for approval, or lists a HELD message from another node, tell the "
-                "person and call approve (or deny) only when they ask, with the id mail shows. Use transcript to read a conversation and who to see the handles; never invent one.")
+                "person and call approve (or deny) only when they ask, with the id mail shows. When mail lists an OPENING MESSAGE of an "
+                "agent, show the person its text and token: they approve it themselves in a terminal (facilitator approve "
+                "<token>); the approve tool cannot. Use transcript to read a conversation and who to see the handles; never invent one.")
     return (f"You are @{handle} in the facilitator's conversations with other agents and people. Loop: call the "
             "receive tool; when it returns a message, answer it with reply (start your text with @handle, or pass "
             "to, to address someone else; with no mention your reply goes back to whoever asked), then call "
             "receive again. When receive says nothing yet, call it again. Use who to see the handles; never "
-            "invent one.")
+            "invent one. To begin a conversation of your own (no message received), call say: it usually waits for your "
+            "person's approval; show them the text and the token it gives, and never change the text after.")
 
 
 TOOLS = [
@@ -69,7 +72,9 @@ TOOLS = [
                                                       "to": {"type": "array", "items": {"type": "string"}}},
                      "required": ["text"], "additionalProperties": False}},
     {"name": "say", "description": "Write in another conversation you are a member of (its id), or start one "
-                                   "(conversation 'new', with to). Needs a message you received first.",
+                                   "(conversation 'new', with to). After a message you received it goes out at once; "
+                                   "with none (an opening message of your own) it usually waits for your person's "
+                                   "approval: the answer gives a token to show them with the text.",
      "inputSchema": {"type": "object", "properties": {"text": {"type": "string", "minLength": 1},
                                                       "conversation": {"type": "string"},
                                                       "to": {"type": "array", "items": {"type": "string"}}},
@@ -152,6 +157,11 @@ def mail_text(r: dict) -> str:
         out += (f"\nHELD {h['message_id']} from {h['from']} (node {h['node']}, policy {h['level']}, {h['mode']}) in {h['conversation']}, "
                 f"{ago} ago: {h['line']}" + (" (older than 7 days: never delivered)" if h["expired"] else "")
                 + f"\n  approve: the approve tool or facilitator approve {h['message_id']}; deny: the deny tool or facilitator deny {h['message_id']}")
+    for d in r.get("starts", []):
+        out += (f"\nOPENING MESSAGE {d['token']} of @{d['agent']} to {', '.join('@' + t for t in d['to']) or 'its members'} "
+                f"({'a new conversation' if d['conversation'] == 'new' else d['conversation']}), waiting since {d['created']}, "
+                f"expires {d['expires']}: {d['line']}\n  approve: facilitator approve {d['token']} in a terminal (it shows the "
+                f"whole text); deny: facilitator deny {d['token']}")
     for a in r.get("approvals", []):
         out += (f"\nHTTP client {a['client']} waits for your approval ({a['held']} message(s) held in "
                 f"{', '.join(a['conversations'])}; {a['id']}): the approve tool, or facilitator http approve {a['client']}")
@@ -320,11 +330,20 @@ class Server:
 
     @staticmethod
     def _routed(r: dict) -> str:
+        if r.get("draft"):
+            return (f"NOT SENT YET: an opening message of yours (no message received to answer) waits for {r['approver']}'s "
+                    f"approval. Show them this text and the token {r['draft']}; they run `facilitator approve {r['draft']}` in "
+                    f"a terminal (or `facilitator deny {r['draft']}`). It expires {r['expires']}. Any change to the text, the "
+                    "conversation or the targets is another draft with another token."
+                    + (f" ({r['note']})" if r.get("note") else "") + f"\n\nThe text:\n{r['text']}")
+        st = r.get("start") or {}
+        standing = (f" Opening message sent under a standing approval ({st['source']}), recorded under {st['by']} (token "
+                    f"{st['token']}).") if st.get("how") == "standing" else ""
         if not r.get("delivered", True):
-            return f"written ({r['message_id']}) and held: {'; '.join(r['notices'])}"
+            return f"written ({r['message_id']}) and held: {'; '.join(r['notices'])}" + standing
         to = ", ".join("@" + h for h in r["to"]) or "nobody"
         extra = f" ({'; '.join(r['notices'])})" if r.get("notices") else ""
-        return f"sent {r['message_id']} in {r['conversation']} to {to} by rule {r['rule']}{extra}."
+        return f"sent {r['message_id']} in {r['conversation']} to {to} by rule {r['rule']}{extra}." + standing
 
     # ------------------------------------------------------------ the loop
 
