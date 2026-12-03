@@ -1581,3 +1581,13 @@ summary = "The approval key in a mesh.yml expose map entry: the receiving node a
 type = "mechanism"
 term = "Policy"
 summary = "A named, unordered group of settings a node defines in mesh.yml; the mesh's expose joins agents to policies, many to many, and local is the one built-in."
+
+[approved-start]
+type = "mechanism"
+term = "Approved start"
+summary = "An agent's opening message kept as a draft under a facilitator-computed hash token until its person runs facilitator approve, which writes a person-signed hop 0 and the agent's hop 1."
+
+[standing-approval]
+type = "mechanism"
+term = "Standing approval"
+summary = "The start: auto setting that sends an agent's opening messages at once under a person-signed hop 0 that says no one reviewed them; rate-limited and refused at strangers."
