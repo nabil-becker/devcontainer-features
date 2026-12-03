@@ -317,6 +317,9 @@ def cmd_check(a) -> int:
             return f"{k} {ov[0]} ({ov[1]})" if ov else f"{k} {pols}"
         part("agent approval", True, "; ".join(eff(k) for k, lv in fac.mesh.expose.items() if lv)
              + " (an agent's own approval in mesh.yml expose replaces its policies' for what other nodes send it)", needed=False)
+    part("agent start", True, start_summary(fac) + " (an agent's opening message, with no message received: approve, a "
+         "person approves each in a terminal; auto, a standing approval in mesh.yml, recorded under a person; ADR 0096)",
+         needed=False)
     for p_ in http_parts(fac):
         part(*p_)
     try:
@@ -348,6 +351,23 @@ def cmd_check(a) -> int:
     _emit(a, parts, "\n".join(f"facilitator: {p['part']:<14} {'ready' if p['ready'] else 'NOT READY'}  {p['detail']}"
                               for p in parts))
     return 0 if all(p["ready"] for p in parts if p["needed"]) else 1
+
+
+def start_summary(fac) -> str:
+    """Each agent's effective opening-message setting and where it came from (check), toward this node's own agents."""
+    m = fac.mesh
+    names = sorted(set(m.expose_start) | {"*"})
+    out = []
+    for k in names:
+        mode, src = fac.start_mode(k, {mesh_mod.LOCAL})
+        rate, rsrc = fac.start_rate(k, {mesh_mod.LOCAL})
+        by = (m.agent_start(k).get("start_by") or ("", ""))[0]
+        out.append(f"{k} {mode} ({src}), {rate} an hour ({rsrc})" + (f", recorded under {by}" if by else ""))
+    for lv in sorted(m.policies):
+        mode, src = m.limit(lv, "start")
+        if mode == "auto":
+            out.append(f"toward policy {lv}: auto ({src})")
+    return "; ".join(out)
 
 
 def lint(a) -> int:
@@ -403,6 +423,13 @@ def cmd_explain(a) -> int:
         else:
             out.update({"handle": x, "node": m.node_id, "exposure": list(m.exposure(x)) or ["local only"],
                         "id": f"spiffe://{m.domain or m.home_domain}/node/{m.node_id}/agent/{x}"})
+            mode, src = fac.start_mode(x, {mesh_mod.LOCAL})
+            rate, rsrc = fac.start_rate(x, {mesh_mod.LOCAL})
+            person, why = fac.start_person(x)
+            out["start"] = (f"{mode} ({src}), at most {rate} opening messages an hour ({rsrc}); "
+                            + (f"approved by or recorded under {person}" if person else why)
+                            + "; toward another node, the policy's own start applies unless the agent sets one, never auto "
+                              "toward a stranger policy")
             ov = m.agent_approval(x)
             if ov:
                 out["agent approval"] = f"{ov[0]} ({ov[1]}): " + APPROVAL_TEXT[ov[0]] + "; replaces its policies' for what other nodes send this agent"
@@ -1016,12 +1043,49 @@ APPROVAL_TEXT = {"none": "nothing a person must approve",
                  "per-conversation": "a person approves the first message of each new conversation from another node"}
 
 
+def start_text(d: dict) -> str:
+    """What `facilitator approve <token>` shows before it asks: the whole draft, as it will be sent."""
+    to = ", ".join("@" + t for t in d["to"]) or "its members"
+    where = "a new conversation" if d["conversation"] == "new" else f"conversation {d['conversation']}"
+    body = "\n".join("    | " + ln for ln in d["text"].splitlines() or [""])
+    return (f"facilitator: @{d['agent']}'s opening message, waiting since {d['created']} (expires {d['expires']})\n"
+            f"  to      : {to} in {where}\n  sha256  : {d['sha256']}\n  text    :\n{body}")
+
+
+def cmd_start_answer(a, fac, by: str, approve: bool) -> int:
+    """approve | deny <token>: an agent's opening message (ADR 0096). approve shows the stored draft, checked against its token,
+    and asks (--yes for a script the person runs)."""
+    if not approve:
+        r = fac.deny_start(a.target, by)
+        _emit(a, r, f"facilitator: {r['token']} of @{r['agent']} denied by {by}: not sent")
+        return 0
+    h, d = fac.find_start(a.target)
+    row = next(x for x in fac.pending_starts() if x["sha256"] == h)
+    if not getattr(a, "json", False):
+        print(start_text(row))
+    if not a.yes:
+        if not sys.stdin.isatty():
+            raise FacilitatorError("approve asks to confirm: run it in a terminal, or pass --yes")
+        if input(f"send it as @{d['agent']}, approved by {by}? [y/N] ").strip().lower() != "y":
+            print("facilitator: not approved; nothing was sent")
+            return 1
+    r = fac.approve_start(a.target, by)
+    st = r["start"]
+    _emit(a, r, f"facilitator: {st['token']} approved by {by}: sent {r['message_id']} in {r['conversation']} to "
+                f"{', '.join('@' + t for t in r['to']) or 'nobody'}" + ("" if r["delivered"] else " (held: " + "; ".join(r["notices"]) + ")")
+                + f"; its chain begins with your approval, {st['root']} in {st['root_conversation']}")
+    return 0
+
+
 def cmd_answer(a) -> int:
-    """facilitator approve | deny <message | conversation | client>: a person's answer to what waits (mail lists it)."""
+    """facilitator approve | deny <message | conversation | client | token>: a person's answer to what waits (mail lists it)."""
+    from .starts import is_token
     approve = a.cmd == "approve"
     refuse_in_agent_job(f"facilitator {a.cmd}")
     fac = _fac(a)
     by = _by(fac, a)
+    if is_token(a.target):
+        return cmd_start_answer(a, fac, by, approve)
     if a.target[:2] in ("m-", "c-"):
         r = fac.answer_message(a.target, by, approve)
         _emit(a, r, "\n".join(f"facilitator: {x['conversation']}/{x['message_id']} from {x['from']} {x['answer']} by {by}"
@@ -1176,7 +1240,7 @@ def cmd_status(a) -> int:
                       "messages": len(proj["order"]), "last_hops": last["hops"] if last else 0,
                       "paused": guard.paused(proj) or "", "budget_used": guard.since_continue(proj),
                       "waiting": sum(1 for t in proj["tasks"].values() if t["state"] == "submitted")})
-    out = {"participants": w["participants"], "conversations": convs}
+    out = {"participants": w["participants"], "conversations": convs, "starts": fac.pending_starts()}
     lines = ["participants:"] + [
         f"  @{p['handle']:<20} " + (f"{'attached' if p.get('attached') else 'not attached'}, last receive {p.get('last_seen')}"
                                     if p["kind"] == "agent" else "human") for p in w["participants"]]
@@ -1184,6 +1248,10 @@ def cmd_status(a) -> int:
         f"  {c['conversation']} {c['kind']:<6} {', '.join(c['members'])}: {c['messages']} message(s), last hops "
         f"{c['last_hops']}, budget {c['budget_used']}/{fac.limits.message_budget}, {c['waiting']} waiting"
         + (f", PAUSED ({c['paused']}: a person's continue)" if c["paused"] else "") for c in convs]
+    if out["starts"]:
+        lines += ["opening messages waiting for a person (facilitator approve <token>, in a terminal):"] + [
+            f"  {d['token']} @{d['agent']} to {', '.join('@' + t for t in d['to']) or 'its members'}, expires {d['expires']}: "
+            f"{d['line']}" for d in out["starts"]]
     _emit(a, out, "\n".join(lines))
     return 0
 
@@ -1415,9 +1483,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--as", dest="as_", help="the person acting (a human of facilitator.yml; default the first)")
     for verb, what in (("approve", "approves"), ("deny", "denies")):
         c = command(verb, cmd_answer, f"a person {what} what waits: a held message (m-...) or conversation (c-...) from "
-                                      "facilitator mail" + ("; or an HTTP client, or another node's agent (first contact)"
-                                                            if verb == "approve" else "; the sender gets a signed notice"))
+                                      "facilitator mail, or an agent's opening message (s-..., its token)"
+                    + ("; or an HTTP client, or another node's agent (first contact)"
+                       if verb == "approve" else "; the sender gets a signed notice"))
         c.add_argument("target")
+        if verb == "approve":
+            c.add_argument("--yes", action="store_true", help="an opening message: send it without asking (it is still shown)")
         c.add_argument("--as", dest="as_", help="the person acting (a human of facilitator.yml; default the first)")
     command("participants", cmd_participants, "the participant list and who is registered")
     command("status", cmd_status, "who is attached, and each conversation's hops, budget and pause")

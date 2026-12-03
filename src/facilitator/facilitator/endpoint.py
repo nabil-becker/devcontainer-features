@@ -394,7 +394,7 @@ class Daemon:
                     if got is not None:
                         break
                     if time.time() >= end:
-                        return f"nothing yet (waited {wait} s); call receive again."
+                        return f"nothing yet (waited {wait} s): call receive again now; an empty result is normal."
                     await anyio.sleep(0.5)
             finally:
                 with self.lock:
