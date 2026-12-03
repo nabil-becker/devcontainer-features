@@ -9,6 +9,24 @@ change here, add the entry below, run `task components:sync`, and bump every Fea
 copy. Backward compatible within a major (NFR-5): `agents.yml` and `AGENTS_FILE` stay (as aliases of
 `participants.yml` and `PARTICIPANTS_FILE` from 1.1.0) until the next major.
 
+## [1.6.0] - 2026-12-02
+
+### Fixed
+
+- **A resident whose receive loop has ended is revived, and the list says so** (backlog `resident-loop`).
+  A Claude Code resident whose session finished its turn with no receive in flight stayed alive but was
+  never prompted again, so it no longer received, while `agents list` said `running`. The list now asks
+  the adapter for the session's turn (`AGENT_LIST_TURN=1`: an optional fifth column, `busy`, `done`,
+  `blocked`, `idle` or `unknown`; an adapter without it prints four, as before), and for a `resident`
+  shows `done` (its turn over, nothing pending, with one line naming the fix) or `blocked` (waiting for
+  input, or an API error) instead of `running`. `agents up` and `agents start <resident>` revive a done
+  resident wired to the facilitator with the adapter's new optional verb `revive` (Claude Code: the same
+  session and conversation, prompted to call receive again), judged again under the agent's takeover
+  lock so two runs never revive it twice; the lease stays with that session. An adapter without
+  `revive` (exit 3) gets one line naming `agents stop`, then `agents up`.
+
+Nothing to do beyond the Feature upgrade that carries this copy, a rebuild and `agents up`.
+
 ## [1.5.0] - 2026-11-30
 
 ### Added

@@ -100,8 +100,9 @@ if [ "$1" = --bg ] && [ "$2" = --name ]; then
   printf 'b%07d\tsess-%s-0000-0000-0000-000000000000\t%s\t%s\tbackground\t%s\trunning\t%s\n' "$n" "$n" "$3" "$(pwd -P)" "$((100 + n))" "$((2000 + n))" >> "$FAKE_TABLE"
   shift; saved "$(printf 'b%07d' "$n")" "$@"
   echo "started b$n"
-elif [ "$1" = --bg ] && [ "$2" = --resume ] && [ $# -gt 3 ]; then
-  # flags with --resume: Claude Code 2.1.308 starts a copy under a new id with those flags
+elif [ "$1" = --bg ] && [ "$2" = --resume ] && [ $# -gt 3 ] && [ "${4#-}" != "$4" ]; then
+  # flags with --resume: Claude Code 2.1.308 starts a copy under a new id with those flags (a prompt,
+  # a word that is no flag, continues the same session: 2.1.330, below)
   nm=''; prev=''; for a in "$@"; do [ "$prev" = --name ] && nm="$a"; prev="$a"; done
   printf 'c%07d\tsess-c%s-0000-0000-0000-000000000000\t%s\t%s\tbackground\t%s\trunning\t%s\n' "$n" "$n" "$nm" "$(pwd -P)" "$((100 + n))" "$((2000 + n))" >> "$FAKE_TABLE"
   shift 3; saved "$(printf 'c%07d' "$n")" "$@"
@@ -161,11 +162,13 @@ elif [ "$1" = --bg ] && [ "$2" = --resume ]; then
   # restart it still says working): it comes back with a pid, idle; a finished one keeps the
   # state done (Claude Code 2.1.308, checked for 1.9.1). FAKE_RESUME_UNLISTED: the list does not
   # show it yet
+  # A prompt after the id (claude-code 1.15.4, revive; checked on 2.1.330): the same session, prompted,
+  # so it works
   short="$(awk -F'\t' -v s="$3" '$2 == s { print $1 }' "$FAKE_TABLE")"
   echo "note: woke session $short with its saved options (--name)." >&2
   echo "backgrounded · $short · woken (idle — send a prompt to start)"
   [ -n "${FAKE_RESUME_UNLISTED:-}" ] || {
-    awk -F'\t' -v OFS='\t' -v s="$3" '$2 == s { $6 = 999; if ($7 != "done") $7 = "working" } { print }' "$FAKE_TABLE" > "$FAKE_TABLE.n" && mv "$FAKE_TABLE.n" "$FAKE_TABLE"; }
+    awk -F'\t' -v OFS='\t' -v s="$3" -v p="${4:-}" '$2 == s { $6 = 999; if ($7 != "done" || p != "") $7 = "working" } { print }' "$FAKE_TABLE" > "$FAKE_TABLE.n" && mv "$FAKE_TABLE.n" "$FAKE_TABLE"; }
 elif [ "$1" = rm ]; then
   echo "removed $2"; echo "kept the transcript"
 elif [ "$1" = stop ]; then
@@ -1209,6 +1212,52 @@ contains 'model: a value that is not one word is said' "$out" 'AGENT_MODEL is no
 rm -f "$records"; table
 out="$(adm '' start-bg host "$repo")"
 check 'model: an empty AGENT_MODEL changes nothing' "$repo|--bg|--name|host;" "$(calls)"
+
+# --- (1.15.4, resident-loop) the turn column and revive
+table "t1|sess-t1|support|$repo|background|301|done|300" \
+  "t2|sess-t2|host|$repo|background|302|working|200" \
+  "t3|sess-t3|other|$repo|background|303|blocked|100" \
+  "t4|sess-t4|old|$repo|background|0|done|50"
+rm -f "$records"
+out="$(ad list)"
+check 'list: four columns without AGENT_LIST_TURN (the contract as before)' 4 "$(printf '%s\n' "$out" | head -n 1 | awk -F'\t' '{ print NF }')"
+out="$(AGENT_LIST_TURN=1 ad list)"
+check 'list with AGENT_LIST_TURN=1: the turn in a fifth column (done with a process; busy while working; blocked; an ended one idle)' \
+  "support	sess-t1	running	$repo	done;host	sess-t2	running	$repo	busy;other	sess-t3	running	$repo	blocked;old	sess-t4	stopped	$repo	idle;" \
+  "$(printf '%s\n' "$out" | tr '\n' ';')"
+out="$(ad session-busy sess-t1)"; rc=$?
+check 'session-busy of a done session: not mid-turn (exit 1)' 1 "$rc"
+out="$(ad session-busy sess-t3)"; rc=$?
+check 'session-busy of a blocked session: not mid-turn (exit 1)' 1 "$rc"
+contains 'supports: names revive' "$(ad supports)" 'revive'
+: > "$FAKE_CALLS"
+out="$(ad revive support "$repo")"; rc=$?
+check 'revive without AGENT_FACILITATOR_LOOP: bad use (exit 2), nothing called' "2:" "$rc:$(calls)"
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive support "$repo")"; rc=$?
+check 'revive of a done resident: claude stop <short id>, then --bg --resume <session id> with the prompt alone (exit 0)' \
+  "0:$T|stop|t1;$repo|--bg|--resume|sess-t1|go: your receive loop had ended; call the facilitator receive tool now and keep to your loop: call it again after every answer and after every empty or backgrounded result. The loop never ends by itself, and you never ask whether to go on: only agents stop ends it.;" \
+  "$rc:$(calls)"
+check 'revive: prints the same session id' "sess-t1" "$(printf '%s\n' "$out" | tail -n 1)"
+check 'revive: no copy started' 0 "$(grep -c '^c' "$FAKE_TABLE")"
+check 'revive: the session works again' "working" "$(awk -F'\t' '$1 == "t1" { print $7 }' "$FAKE_TABLE")"
+check 'revive: recorded as the agent'"'"'s' "support	$repo	t1	sess-t1" "$(grep '^support' "$records" | cut -f1-4)"
+contains 'revive: in the trace' "$(cat "$T/config/agent-adapter-claude/trace.log")" "revive	support	$repo	sess-t1	sess-t1	revived"
+: > "$FAKE_CALLS"
+awk -F'\t' -v OFS='\t' '$1 == "t1" { $7 = "done" } { print }' "$FAKE_TABLE" > "$FAKE_TABLE.n" && mv "$FAKE_TABLE.n" "$FAKE_TABLE"
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive support "$repo")"; rc=$?
+check 'revive again a moment later: refused (exit 1), nothing called (a second wake starts a copy)' "1:" "$rc:$(calls)"
+contains 'revive again a moment later: says so' "$out" 'a moment ago'
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive host "$repo")"; rc=$?
+check 'revive of a working session: nothing to do (exit 0, nothing called, no id)' "0::0" "$rc:$(calls):$(printf '%s' "$out" | grep -c '^sess-')"
+contains 'revive of a working session: says it is not done' "$out" 'is not done (busy)'
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive other "$repo")"; rc=$?
+check 'revive of a blocked session: nothing to do (a receive may be in flight)' "0:" "$rc:$(calls)"
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive old "$repo")"; rc=$?
+check 'revive of an ended session: exit 1, nothing called (agents up wakes it)' "1:" "$rc:$(calls)"
+table "i9|sess-i9|support|$repo|interactive|309|done|300"
+rm -f "$records"
+out="$(AGENT_FACILITATOR_LOOP=1 ad revive support "$repo")"; rc=$?
+check 'revive of a session held by a terminal: refused, nothing called' "1:" "$rc:$(calls)"
 
 # Across every call above: never rm (but the one session-remove asked for), never -c or
 # --continue; in the code, never an action by name.

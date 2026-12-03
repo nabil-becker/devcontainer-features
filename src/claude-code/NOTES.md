@@ -75,6 +75,27 @@ page exists.
   When `args` already end with a positional prompt no first message is sent.
   `prompt: <repo-relative file>` is added to the system prompt (`--append-system-prompt-file`) at a fresh
   start: the place for the agent's persona and its loop rules.
+- **A resident keeps receiving (1.15.4, backlog `resident-loop`).** Claude Code moves an MCP call that runs
+  past 120 s to the background, so a resident's turn ends while `receive` waits, and the call's completion
+  prompts it again. A turn that ends with no `receive` in flight leaves the background session `done`:
+  alive, never prompted again, no longer receiving (the support agent stopped after 55 empty receives in
+  three hours, reasoning that each one cost a turn). Three layers keep the loop going:
+  - **The loop rule, every time it matters.** A fresh resident gets `--settings
+    $CLAUDE_CONFIG_DIR/agent-adapter-claude/resident-settings.json` (owner-only), one Stop hook,
+    `agent-adapter-claude resident-stop`. When a turn would end with no `receive` in flight (read from the
+    session's transcript), it blocks the stop once and hands the model the rule: call receive now, an
+    empty or backgrounded result is normal, never end the loop or ask whether to go on. A stop that
+    follows its own block is let through, so a broken facilitator never loops. Args with their own
+    `--settings` keep those alone, and one line names the hook to add. The first message says the same.
+  - **A longer wait.** The resident's facilitator server waits `AGENT_ADAPTER_RESIDENT_WAIT` seconds per
+    `receive` (default 1800, at most 3600; the facilitator's own default is 300), so an idle resident
+    costs two turns per wait.
+  - **`revive`.** A resident that is `done` anyway (one started before 1.15.4, or an API error at the
+    wrong moment) is stopped by its id and woken with a prompt, `claude --bg --resume <session id>
+    "go: ..."`. A prompt is no flag, so Claude Code continues the same session (checked on 2.1.330). The
+    participant component's `agents up` does this (participant 1.6.0), and `agents list` shows such a
+    resident `done`, not `running`. `list` gives the session's turn as a fifth column when asked
+    (`AGENT_LIST_TURN=1`): `busy` (working, including a receive in flight), `done`, `blocked`, `idle`.
 
 Off (the default), nothing of the component is installed and the post-start hook prints nothing.
 

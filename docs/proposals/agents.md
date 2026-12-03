@@ -160,6 +160,10 @@ agent-adapter-<cli> <verb> <name> <folder> [-- args...]
   new        open a new conversation in this terminal
   list       print one line per session of this CLI: name<TAB>id<TAB>state<TAB>folder
              state: running | stopped | failed
+             (participant 1.6.0, optional) with AGENT_LIST_TURN=1 a fifth column, the turn:
+             busy | done | blocked | idle | unknown
+  revive     (participant 1.6.0, optional) prompt a resident whose running session's turn is
+             done to call receive again: the same session; print its id
   stop       stop the agent; keep its conversation
   logs       print recent output
   supports   print the verbs it supports, one per line

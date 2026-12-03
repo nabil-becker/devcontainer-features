@@ -702,7 +702,7 @@ sessions_of() {
   local cli="$1" out rc errf err=''
   [ -n "${LIST_RC[$cli]:-}" ] && return 0
   errf="$(mktemp 2>/dev/null)" || errf=''
-  out="$("$ADAPTER" list </dev/null 2>"${errf:-/dev/null}")"; rc=$?
+  out="$(AGENT_LIST_TURN=1 "$ADAPTER" list </dev/null 2>"${errf:-/dev/null}")"; rc=$?
   if [ -n "$errf" ]; then
     err="$(tr -d '\r' < "$errf" | sed '/^[[:space:]]*$/d; s/^agent-adapter-[A-Za-z0-9_-]*: //' | head -n 3 | tr '\n' ' ' | cut -c1-400)"
     [ "$rc" -eq 0 ] && cat "$errf" >&2
@@ -712,29 +712,32 @@ sessions_of() {
 }
 reread() { unset 'LIST_RC[$1]'; sessions_of "$1"; }
 
-# state_of <i>: STATE (running, stopped, failed, none, unknown, error), SID (the id) and
-# EXTRAS (how many more running sessions the agent has) from the adapter's list; a session
+# state_of <i>: STATE (running, stopped, failed, none, unknown, error), SID (the id),
+# EXTRAS (how many more running sessions the agent has) and TURN (participant 1.6.0: the running
+# session's turn from the list's fifth column, which the caller asks for with AGENT_LIST_TURN=1:
+# done, its turn is over and nothing is pending; blocked; busy; idle; empty when the adapter does not
+# say) from the adapter's list; a session
 # is the agent's when its folder is the agent's and its name is the agent's name, or the
 # name with a collision number, "host (2)". unknown: the CLI cannot list (exit 3, the
 # agreed fallback); error: the listing failed (returns 1; nothing may be started on it). An
 # on-demand agent shows only a running session; otherwise none (its stopped ones are only
 # what --resume reaches).
 state_of() {
-  local i="$1" cli="${CLI[$1]}" nm id st fo first='' firstst='' running=0 runid=''
+  local i="$1" cli="${CLI[$1]}" nm id st fo turn first='' firstst='' running=0 runid='' runturn=''
   sessions_of "$cli"
-  STATE=none SID='' EXTRAS=0
+  STATE=none SID='' EXTRAS=0 TURN=
   if [ "${LIST_RC[$cli]}" = 3 ]; then STATE=unknown; return 0; fi
   if [ "${LIST_RC[$cli]}" != 0 ]; then STATE=error; return 1; fi
-  while IFS=$'\t' read -r nm id st fo; do
+  while IFS=$'\t' read -r nm id st fo turn; do
     [ -n "${nm:-}" ] || continue
     [ "$fo" = "$DIR" ] || continue
     name_is "$i" "$nm" || continue
     if [ "$st" = running ]; then
-      running=$((running + 1)); [ -z "$runid" ] && runid="$id"
+      running=$((running + 1)); [ -z "$runid" ] && { runid="$id"; runturn="${turn%%$'\t'*}"; }
     fi
     [ -z "$first" ] && { first="$id"; firstst="$st"; }
   done <<< "${LISTS[$cli]}"
-  if [ "$running" -gt 0 ]; then STATE=running SID="$runid" EXTRAS=$((running - 1))
+  if [ "$running" -gt 0 ]; then STATE=running SID="$runid" EXTRAS=$((running - 1)) TURN="$runturn"
   elif [ -n "$first" ] && [ "${KIND[i]}" != on-demand ]; then STATE="$firstst" SID="$first"
   fi
   return 0
@@ -1331,7 +1334,13 @@ lease_run() {
   lease_take "$i"; r=$?
   case "$r" in
     0) ;;
-    10 | 11) join_line "$i" "$r"; JOINED=1; return 0 ;;
+    10 | 11)
+      # (1.6.0) a resident whose session runs but no longer receives (its turn done) is revived
+      if [ "$r" = 10 ]; then
+        revive_done "$i"
+        case $? in 0) JOINED=1; return 0 ;; 2) return 1 ;; esac
+      fi
+      join_line "$i" "$r"; JOINED=1; return 0 ;;
     12) list_failed "$i"; return 1 ;;
     *) return 1 ;;
   esac
@@ -1365,6 +1374,42 @@ run_sid() {
   state_of "$i" && [ "$STATE" = running ] || SID=''
 }
 
+# revive_done <i> (1.6.0, backlog resident-loop): a resident wired to the facilitator whose session
+# runs but is done (the list's turn: over, nothing pending, so nothing prompts it again and it no
+# longer receives) is revived by the adapter's revive verb (Claude Code: stopped, then woken with a
+# prompt that restarts its receive loop: the same session and conversation, so the lease's carrier
+# stays). Judged again from a fresh list under the agent's takeover lock, so two runs never revive it
+# twice (a second wake starts a copy). 0 revived or said why not (one line), 1 nothing to do, 2 the
+# revive failed (said).
+revive_done() {
+  local i="$1" h="${NAME[$1]}" rc was locked=''
+  [ "${KIND[i]}" = resident ] || return 1
+  state_of "$i" || return 1
+  [ "$STATE" = running ] && [ "$TURN" = "done" ] || return 1
+  fac_env "$i"
+  [ -n "$FAC_L" ] || return 1
+  if mkdir -p "$LEASE_DIR" 2>/dev/null && [ -w "$LEASE_DIR" ]; then takeover_lock "$h"; locked=1; fi
+  reread "${CLI[i]}"
+  if ! state_of "$i" || [ "$STATE" != running ] || [ "$TURN" != "done" ]; then
+    [ -z "$locked" ] || takeover_unlock "$h"
+    state_of "$i"; return 1
+  fi
+  was="$SID"
+  call_out revive "$i"; rc=$?
+  [ -z "$locked" ] || takeover_unlock "$h"
+  case "$rc" in
+    0)
+      if [ -z "$OUT" ]; then echo "$h: running ($was)"; return 0; fi
+      mark_started "$h"; run_sid "$i" "$OUT"
+      echo "$h: its receive loop had ended (session ${SID:-$was} done: its turn over, nothing pending); revived it with its conversation"
+      return 0 ;;
+    3)
+      echo "$h: running ($was), but its turn is done and nothing is pending, so it no longer receives; ${CLI[i]}'s adapter cannot revive it: task agents:stop -- $h, then task agents:up."
+      return 0 ;;
+    *) warn "$h: its receive loop had ended (session $was done), and reviving it failed."; return 2 ;;
+  esac
+}
+
 # make_run <i>: make the resident run in the background (no attach). Prints one line on
 # what it did; SID is the session that runs. Returns 0 running, 1 failed, 3 the CLI has no
 # background mode.
@@ -1373,6 +1418,8 @@ make_run() {
   state_of "$i" || { list_failed "$i"; return 1; }
   case "$STATE" in
     running)
+      revive_done "$i"
+      case $? in 0) return 0 ;; 2) return 1 ;; esac
       echo "$nm: running ($SID)"
       [ "$EXTRAS" -gt 0 ] && echo "$nm: $EXTRAS more running session(s) for this agent; task agents:stop -- $nm --extras stops them."
       return 0 ;;
@@ -1640,7 +1687,7 @@ json_extras() {
 }
 
 cmd_list() {
-  local json='' i first=1 st a c named='' nw=4
+  local json='' i first=1 st a c named='' nw=4 ended=''
   declare -A failed=()
   for a in "$@"; do
     case "$a" in --json) json=1 ;; *) die 2 "list: unknown argument '$a' (--json)" ;; esac
@@ -1668,6 +1715,14 @@ cmd_list() {
     else
       STATE=no-folder
     fi
+    # (1.6.0) a resident whose session runs but whose turn is done (nothing pending: it no longer
+    # receives) or blocked (waiting for input, or an API error) shows that, not running
+    if [ "${KIND[i]}" = resident ] && [ "$STATE" = running ]; then
+      case "${TURN:-}" in
+        done) STATE="done"; ended="$ended ${NAME[i]}" ;;
+        blocked) STATE=blocked ;;
+      esac
+    fi
     st="$STATE"; [ "$EXTRAS" -gt 0 ] && st="$STATE+$EXTRAS"
     local state="$STATE" sid="$SID" extras="$EXTRAS"
     lease_of "$i"
@@ -1693,6 +1748,9 @@ cmd_list() {
   [ -n "$json" ] && printf ']\n'
   for c in "${!failed[@]}"; do
     warn "the $c sessions could not be listed: ${failed[$c]}"
+  done
+  for c in $ended; do
+    warn "$c: its session runs, but its turn is done and nothing is pending, so it no longer receives; task agents:up revives it."
   done
   return 0
 }

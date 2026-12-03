@@ -8,6 +8,32 @@ here; `task lint` fails when the entry is missing.
 
 Entries from 1.0.0 to 1.9.7 were generated from the commit history (`.github/scripts/changelog.py backfill`) and the "Changes in x.y.z" sections that NOTES.md used to hold; most list commit subjects as written then; the newest of them is in wording for users.
 
+## [1.15.4] - 2026-12-02
+
+### Fixed
+
+- **A resident agent no longer stops receiving after a while** (backlog `resident-loop`). Claude Code
+  moves a facilitator `receive` that waits past 120 s to the background and ends the agent's turn. When a
+  turn ended without a new `receive`, the background session went `done` and nothing prompted it again.
+  The support agent did this after three hours of empty receives, while `agents list` still said
+  `running`. Now:
+  - a fresh resident gets a Stop hook (`--settings $CLAUDE_CONFIG_DIR/agent-adapter-claude/resident-settings.json`,
+    running `agent-adapter-claude resident-stop`): a turn that would end with no `receive` in flight is
+    sent back once, with the loop rule (call receive again; never end the loop or ask whether to go on);
+  - the first message says the loop never ends and that empty results are normal;
+  - its facilitator server waits up to `AGENT_ADAPTER_RESIDENT_WAIT` seconds per `receive` (default 1800,
+    at most 3600), so an idle resident costs far fewer turns;
+  - a new adapter verb, `revive`, stops a resident whose session is `done` and wakes the same session with
+    a prompt that restarts its loop, and `list` reports each session's turn when asked
+    (`AGENT_LIST_TURN=1`). The participant component 1.6.0 carried here uses both: `agents list` shows such
+    a resident `done`, and `agents up` revives it.
+- The participant component 1.6.0 (see its changelog).
+
+After upgrading: rebuild, then `agents up` (or `task agents:up`). A resident whose session is `done` is
+revived with its conversation; a resident still running keeps its session. A resident started before this
+version has no Stop hook until it starts fresh: `agents stop <name>`, `agents reset <name> --purge` (add
+`--force` when the checkout has untracked files), then `agents up`.
+
 ## [1.15.3] - 2026-12-01
 
 ### Fixed
