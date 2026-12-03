@@ -682,3 +682,17 @@ renamed. Each project is a tree growing in its own ground.
   `local`, no policy, is the one built-in (its settings under `policies.local`). Starter policies are
   optional data; no `policies:` block means the starter, and `node join` refuses a `mesh.yml` with none.
   Replaces "trust level" (facilitator 0.9.4, ADR-0093).
+- **Approved start**: how an agent opens a conversation with no message received to answer (or one
+  received over 24 hours ago). Its `say` becomes a **draft** kept only in the sending node's own state;
+  the facilitator computes the token (`s-` and the first 16 hex digits of a SHA-256 over the node, agent,
+  conversation, targets, mentions and text, so any change is another token). The person reviews the
+  full text and runs `facilitator approve <token>` (person-only, refused in agent jobs and through a
+  session's tool; `facilitator deny <token>` drops it; drafts expire after 24 hours). The node then
+  writes a person-signed hop 0 recording the approval and the agent's message at hop 1 referring to it,
+  the shape a relay makes, so no receiver changes and `verify` sees a chain rooted in a person
+  (facilitator 0.9.8, ADR-0096).
+- **Standing approval**: the `start: auto` setting (per agent in `expose`, or per policy; default
+  `approve`) that lets an agent's opening messages go out at once. Hop 0 is still signed with the
+  person's key (`start_by`, else the node's only human) and says no person reviewed that message; it is
+  refused at stranger policies, and `start_rate` (default 6 an hour) caps how many conversations an agent
+  opens on its own, falling back to a draft past it (facilitator 0.9.8, ADR-0096).
