@@ -1,3 +1,6 @@
+> [!IMPORTANT]
+> **This repository has moved** to [nabil-becker/the-stockroom](https://github.com/nabil-becker/the-stockroom/tree/main/devcontainer-features) and is archived (read-only). Features are still published at `ghcr.io/nabil-becker/devcontainer-features/<id>`, now from the stockroom; existing references keep working. Open issues and proposals were carried over there.
+
 # devcontainer-features
 
 Reusable [Dev Container Features](https://containers.dev/implementors/features/),
